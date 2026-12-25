@@ -13,6 +13,17 @@ import {
   type PreferencesUpdate,
   type Rule,
   type RuleSuggestionActionInput,
+  type SavingsAdjustInput,
+  type SavingsDepositInput,
+  type SavingsMovement,
+  type SavingsMovementDeleteResult,
+  type SavingsPot,
+  type SavingsPotCreateResult,
+  type SavingsPotInput,
+  type SavingsPotPatch,
+  type SavingsSpendInput,
+  type SavingsSpendResult,
+  type SavingsTransferInput,
   type StatementConfirmInput,
   type StatementExtraction,
   type StatementPagesFinalizeInput,
@@ -240,6 +251,56 @@ export const api = {
   /** Compute today's briefing and deliver it over WhatsApp. */
   sendBriefing: () =>
     request<{ ok: true; sentTo: string }>('/api/briefings/send', { method: 'POST' }),
+
+  createSavingsPot: (input: SavingsPotInput) =>
+    request<SavingsPotCreateResult>('/api/savings/pots', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(input),
+    }),
+
+  updateSavingsPot: (id: string, patch: SavingsPotPatch) =>
+    request<{ pot: SavingsPot }>(`/api/savings/pots/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(patch),
+    }),
+
+  deleteSavingsPot: (id: string) =>
+    request<{ ok: true }>(`/api/savings/pots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  savingsDeposit: (input: SavingsDepositInput) =>
+    request<{ movement: SavingsMovement }>('/api/savings/deposit', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(input),
+    }),
+
+  savingsSpend: (input: SavingsSpendInput) =>
+    request<SavingsSpendResult>('/api/savings/spend', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(input),
+    }),
+
+  savingsTransfer: (input: SavingsTransferInput) =>
+    request<{ movements: SavingsMovement[] }>('/api/savings/transfer', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(input),
+    }),
+
+  savingsAdjust: (input: SavingsAdjustInput) =>
+    request<{ movement: SavingsMovement }>('/api/savings/adjust', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(input),
+    }),
+
+  deleteSavingsMovement: (id: string) =>
+    request<SavingsMovementDeleteResult>(`/api/savings/movements/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   wipeAll: () =>
     request<WipeResult>('/api/state', {

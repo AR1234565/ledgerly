@@ -11,11 +11,18 @@ import {
   Repeat,
   TrendingDown,
   TrendingUp,
+  Vault,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { fmtCurrency, fmtDate, fmtSigned, inPeriod } from '../../shared/format';
+import { fmtCurrency, fmtDate, fmtSigned, inPeriod, periodRange } from '../../shared/format';
+import {
+  activeSavingsPots,
+  netWorthBreakdown,
+  periodSavingsSummary,
+  savingsTotals,
+} from '../../shared/savings';
 import { NEEDS_REVIEW, type Transaction } from '../../shared/types';
 import { CashFlowChart, CategoryDonut } from '../components/flows/charts';
 import {
@@ -34,6 +41,8 @@ import { useStore } from '../store';
 export default function Dashboard() {
   const transactions = useStore((s) => s.transactions);
   const settings = useStore((s) => s.settings);
+  const savingsPots = useStore((s) => s.savingsPots);
+  const savingsMovements = useStore((s) => s.savingsMovements);
   const period = settings.selectedPeriod;
   // One stable "now" per render pass — date-only math, and the page re-renders whenever store data changes.
   const now = useMemo(() => new Date(), []);
@@ -44,8 +53,25 @@ export default function Dashboard() {
   );
   const income = useMemo(() => sumByType(periodTx, 'income'), [periodTx]);
   const spending = useMemo(() => sumByType(periodTx, 'expense'), [periodTx]);
-  const moneyLeft = income - spending;
-  const savingsRate = income > 0 ? (moneyLeft / income) * 100 : 0;
+  // "Left to save" = income − regular-account spending − money moved to
+  // savings in the selected period (savings-funded expenses are excluded from
+  // regular spending because they come out of a pot, not this period's cash).
+  const savingsSummary = useMemo(() => {
+    const { start, end } = periodRange(period, now);
+    return periodSavingsSummary(start, end, transactions, savingsMovements);
+  }, [period, now, transactions, savingsMovements]);
+  const leftToSave = savingsSummary.leftToSave;
+  const netIncome = income - spending;
+  const savingsRate = income > 0 ? (netIncome / income) * 100 : 0;
+  const savings = useMemo(
+    () => savingsTotals(savingsPots, savingsMovements),
+    [savingsPots, savingsMovements],
+  );
+  const hasSavingsPots = useMemo(
+    () =>
+      activeSavingsPots(savingsPots).length > 0 || Math.round(savings.total * 100) !== 0,
+    [savingsPots, savings.total],
+  );
 
   const incomeTrend = useMemo(
     () => computeTrend(transactions, period, income, 'income', now),
@@ -62,7 +88,16 @@ export default function Dashboard() {
     [transactions, period, now],
   );
 
-  const netWorth = settings.assetsTotal - settings.liabilitiesTotal;
+  const netWorth = useMemo(
+    () =>
+      netWorthBreakdown(
+        settings.assetsTotal,
+        settings.liabilitiesTotal,
+        savingsPots,
+        savingsMovements,
+      ),
+    [settings.assetsTotal, settings.liabilitiesTotal, savingsPots, savingsMovements],
+  );
   // `transactions` is canonically newest-first (store.sortTransactions), so filtering preserves order.
   const recent = periodTx.slice(0, 5);
   const needsReviewCount = useMemo(
@@ -84,12 +119,11 @@ export default function Dashboard() {
         <PeriodSelector />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <NetWorthCard
           configured={settings.netWorthConfigured}
-          assets={settings.assetsTotal}
-          liabilities={settings.liabilitiesTotal}
-          netWorth={netWorth}
+          breakdown={netWorth}
+          hasSavingsPots={hasSavingsPots}
         />
         <SummaryCard
           icon={TrendingUp}
@@ -107,15 +141,24 @@ export default function Dashboard() {
         />
         <SummaryCard
           icon={Coins}
-          tone={moneyLeft >= 0 ? 'positive' : 'danger'}
-          label="Money left"
-          value={fmtCurrency(moneyLeft)}
+          tone={leftToSave >= 0 ? 'positive' : 'danger'}
+          label="Left to save"
+          value={fmtCurrency(leftToSave)}
           strip={
-            <p className={`truncate text-xs ${moneyLeft >= 0 ? 'text-muted' : 'font-medium text-danger'}`}>
-              {moneyLeft >= 0
-                ? 'Income minus spending in this period'
-                : `${fmtCurrency(Math.abs(moneyLeft))} more spent than income`}
-            </p>
+            leftToSave >= 0 ? (
+              <p
+                className="truncate text-xs text-muted"
+                title="Income minus regular-account spending minus money moved to savings in this period"
+              >
+                Income − regular spending − moved to savings
+              </p>
+            ) : (
+              <p className="truncate text-xs font-medium text-danger">
+                {savingsSummary.leftover >= 0
+                  ? `${fmtCurrency(Math.abs(leftToSave))} more moved than leftover`
+                  : `${fmtCurrency(Math.abs(leftToSave))} more regular spending than income`}
+              </p>
+            )
           }
         />
         <SummaryCard
@@ -127,6 +170,18 @@ export default function Dashboard() {
             <p className="truncate text-xs text-muted">
               {fmtCurrency(income)} income − {fmtCurrency(spending)} spending
             </p>
+          }
+        />
+        <SummaryCard
+          icon={Vault}
+          tone="accent"
+          label="Total savings"
+          value={fmtCurrency(savings.total)}
+          strip={
+            <div className="space-y-0.5 text-xs text-muted">
+              <p className="truncate">Permanent {fmtCurrency(savings.permanent)}</p>
+              <p className="truncate">Monthly {fmtCurrency(savings.monthly)}</p>
+            </div>
           }
         />
       </div>
@@ -180,7 +235,7 @@ function SummaryCard({
   strip,
 }: {
   icon: LucideIcon;
-  tone: 'positive' | 'caution' | 'info' | 'danger';
+  tone: 'positive' | 'caution' | 'info' | 'danger' | 'accent';
   label: string;
   value: string;
   strip: ReactNode;
@@ -190,6 +245,7 @@ function SummaryCard({
     caution: 'bg-caution-soft text-caution',
     info: 'bg-info-soft text-info',
     danger: 'bg-danger-soft text-danger',
+    accent: 'bg-accent-soft text-accent',
   }[tone];
   return (
     <Card>
@@ -209,31 +265,59 @@ function SummaryCard({
 
 function NetWorthCard({
   configured,
-  assets,
-  liabilities,
-  netWorth,
+  breakdown,
+  hasSavingsPots,
 }: {
   configured: boolean;
-  assets: number;
-  liabilities: number;
-  netWorth: number;
+  breakdown: ReturnType<typeof netWorthBreakdown>;
+  hasSavingsPots: boolean;
 }) {
+  const showValue = configured || hasSavingsPots;
   return (
     <Card>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm text-muted">Net worth</p>
-          <p className="mt-1 truncate text-2xl font-semibold">{configured ? fmtCurrency(netWorth) : 'Not set'}</p>
+          <p className="mt-1 truncate text-2xl font-semibold">
+            {showValue ? fmtCurrency(breakdown.netWorth) : 'Not set'}
+          </p>
         </div>
         <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
           <Wallet className="size-5" aria-hidden />
         </span>
       </div>
       <div className="mt-4 border-t border-border pt-3">
-        {configured ? (
-          <p className="truncate text-xs text-muted">
-            {fmtCurrency(assets)} assets − {fmtCurrency(liabilities)} liabilities
-          </p>
+        {showValue ? (
+          <div className="space-y-1 text-xs">
+            {configured && (
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-muted">Other net worth</span>
+                <span className="shrink-0 font-medium tabular-nums text-ink">
+                  {fmtCurrency(breakdown.otherNetWorth)}
+                </span>
+              </div>
+            )}
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-muted">Savings pots</span>
+              <span className="shrink-0 font-medium tabular-nums text-ink">
+                {fmtCurrency(breakdown.savings)}
+              </span>
+            </div>
+            <p className="break-words text-muted">
+              Permanent {fmtCurrency(breakdown.permanent)} · Monthly {fmtCurrency(breakdown.monthly)}
+            </p>
+            {!configured && (
+              <p className="leading-relaxed text-muted">
+                Based on savings pots.{' '}
+                <Link
+                  to="/settings"
+                  className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+                >
+                  Add assets &amp; liabilities in Settings <ArrowRight className="size-3" aria-hidden />
+                </Link>
+              </p>
+            )}
+          </div>
         ) : (
           <div className="space-y-1.5">
             <p className="text-xs text-muted">

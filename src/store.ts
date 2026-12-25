@@ -7,6 +7,7 @@ import {
   setUsdRate as applyUsdRate,
   setUsdView as applyUsdDisplay,
 } from '../shared/format';
+import { sortSavingsMovements } from '../shared/savings';
 import {
   defaultSettings,
   type BatchInsertResult,
@@ -20,6 +21,17 @@ import {
   type PreferencesUpdate,
   type Rule,
   type RuleSuggestion,
+  type SavingsAdjustInput,
+  type SavingsDepositInput,
+  type SavingsMovement,
+  type SavingsMovementDeleteResult,
+  type SavingsPot,
+  type SavingsPotCreateResult,
+  type SavingsPotInput,
+  type SavingsPotPatch,
+  type SavingsSpendInput,
+  type SavingsSpendResult,
+  type SavingsTransferInput,
   type Settings,
   type StatementConfirmInput,
   type StatementExtraction,
@@ -146,6 +158,10 @@ interface AppStore {
   ruleSuggestions: RuleSuggestion[];
   merchantQuestions: MerchantQuestion[];
   inboxEmails: InboxEmail[];
+  /** Savings pots (permanent + monthly, including archived). */
+  savingsPots: SavingsPot[];
+  /** Savings movement ledger, newest first. */
+  savingsMovements: SavingsMovement[];
   activeModal: ModalKind;
   toasts: Toast[];
   /** Build id the server last reported (version-skew detection, shared/version.ts);
@@ -184,6 +200,14 @@ interface AppStore {
   addTransactions(inputs: TxInput[]): Promise<BatchInsertResult>;
   patchTransaction(id: string, patch: PatchTxInput): Promise<void>;
   deleteTransaction(id: string): Promise<void>;
+  createSavingsPot(input: SavingsPotInput): Promise<SavingsPotCreateResult>;
+  updateSavingsPot(id: string, patch: SavingsPotPatch): Promise<SavingsPot>;
+  deleteSavingsPot(id: string): Promise<void>;
+  savingsDeposit(input: SavingsDepositInput): Promise<SavingsMovement>;
+  savingsSpend(input: SavingsSpendInput): Promise<SavingsSpendResult>;
+  savingsTransfer(input: SavingsTransferInput): Promise<SavingsMovement[]>;
+  savingsAdjust(input: SavingsAdjustInput): Promise<SavingsMovement>;
+  deleteSavingsMovement(id: string): Promise<SavingsMovementDeleteResult>;
   uploadDocuments(files: File[]): Promise<UploadResult>;
   wipeAll(): Promise<void>;
   /** Run AI extraction on a document; throws ApiError for inline handling. */
@@ -278,6 +302,8 @@ export const useStore = create<AppStore>((set, get) => ({
   ruleSuggestions: [],
   merchantQuestions: [],
   inboxEmails: [],
+  savingsPots: [],
+  savingsMovements: [],
   activeModal: null,
   toasts: [],
   serverBuildId: null,
@@ -303,6 +329,8 @@ export const useStore = create<AppStore>((set, get) => ({
         ruleSuggestions: s.ruleSuggestions ?? [],
         merchantQuestions: s.merchantQuestions ?? [],
         inboxEmails: s.inboxEmails ?? [],
+        savingsPots: s.savingsPots ?? [],
+        savingsMovements: sortSavingsMovements(s.savingsMovements ?? []),
         serverBuildId: s.buildId ?? null,
       }));
     } catch (e) {
@@ -432,7 +460,98 @@ export const useStore = create<AppStore>((set, get) => ({
 
   async deleteTransaction(id) {
     await api.deleteTransaction(id);
-    set((st) => ({ transactions: st.transactions.filter((t) => t.id !== id) }));
+    set((st) => ({
+      transactions: st.transactions.filter((t) => t.id !== id),
+      // A savings-funded expense's withdrawal is removed atomically server-side;
+      // mirror that locally so the pot balance updates immediately.
+      savingsMovements: st.savingsMovements.filter((m) => m.transactionId !== id),
+    }));
+  },
+
+  async createSavingsPot(input) {
+    const res = await api.createSavingsPot(input);
+    set((st) => ({
+      savingsPots: [...st.savingsPots.filter((p) => p.id !== res.pot.id), res.pot],
+      savingsMovements: sortSavingsMovements([
+        ...st.savingsMovements.filter((m) => !res.movements.some((x) => x.id === m.id)),
+        ...res.movements,
+      ]),
+    }));
+    void get().refreshQuiet();
+    return res;
+  },
+
+  async updateSavingsPot(id, patch) {
+    const { pot } = await api.updateSavingsPot(id, patch);
+    set((st) => ({
+      savingsPots: st.savingsPots.map((p) => (p.id === id ? pot : p)),
+    }));
+    void get().refreshQuiet();
+    return pot;
+  },
+
+  async deleteSavingsPot(id) {
+    await api.deleteSavingsPot(id);
+    set((st) => ({
+      savingsPots: st.savingsPots.filter((p) => p.id !== id),
+      savingsMovements: st.savingsMovements.filter((m) => m.potId !== id),
+    }));
+    void get().refreshQuiet();
+  },
+
+  async savingsDeposit(input) {
+    const { movement } = await api.savingsDeposit(input);
+    set((st) => ({
+      savingsMovements: sortSavingsMovements([...st.savingsMovements, movement]),
+    }));
+    // Await the sync so a split "Move to savings" loop never has overlapping
+    // refreshes where an earlier response can overwrite a later deposit.
+    await get().refreshQuiet();
+    return movement;
+  },
+
+  async savingsSpend(input) {
+    const res = await api.savingsSpend(input);
+    set((st) => ({
+      transactions: sortTransactions([...st.transactions, res.transaction]),
+      savingsMovements: sortSavingsMovements([...st.savingsMovements, res.movement]),
+    }));
+    void get().refreshQuiet();
+    return res;
+  },
+
+  async savingsTransfer(input) {
+    const { movements } = await api.savingsTransfer(input);
+    set((st) => ({
+      savingsMovements: sortSavingsMovements([...st.savingsMovements, ...movements]),
+    }));
+    void get().refreshQuiet();
+    return movements;
+  },
+
+  async savingsAdjust(input) {
+    const { movement } = await api.savingsAdjust(input);
+    set((st) => ({
+      savingsMovements: sortSavingsMovements([...st.savingsMovements, movement]),
+    }));
+    void get().refreshQuiet();
+    return movement;
+  },
+
+  async deleteSavingsMovement(id) {
+    const target = get().savingsMovements.find((m) => m.id === id);
+    const res = await api.deleteSavingsMovement(id);
+    set((st) => ({
+      savingsMovements: st.savingsMovements.filter((m) => {
+        if (m.id === id) return false;
+        if (target?.transferGroupId && m.transferGroupId === target.transferGroupId) return false;
+        if (target?.transactionId && m.transactionId === target.transactionId) return false;
+        return !res.deletedTransactionIds.includes(m.transactionId ?? '');
+      }),
+      transactions: st.transactions.filter((t) => !res.deletedTransactionIds.includes(t.id)),
+    }));
+    void get().refreshQuiet();
+    return res;
   },
 
   async uploadDocuments(files) {
@@ -530,6 +649,8 @@ export const useStore = create<AppStore>((set, get) => ({
         ruleSuggestions: s.ruleSuggestions ?? [],
         merchantQuestions: s.merchantQuestions ?? [],
         inboxEmails: s.inboxEmails ?? [],
+        savingsPots: s.savingsPots ?? [],
+        savingsMovements: sortSavingsMovements(s.savingsMovements ?? []),
         serverBuildId: s.buildId ?? null,
       }));
     } catch {

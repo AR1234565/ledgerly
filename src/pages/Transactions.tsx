@@ -1,9 +1,19 @@
 // Transactions (spec §7): search + account/category filters + shared period,
 // desktop table / mobile stacked cards, inline category + tag editing.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, ChevronDown, Paperclip, Plus, Search, SearchX, Trash2 } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  Paperclip,
+  PiggyBank,
+  Plus,
+  Search,
+  SearchX,
+  Trash2,
+} from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
-import { fmtDate, fmtSigned, inPeriod } from '../../shared/format';
+import { fmtCurrency, fmtDate, fmtSigned, inPeriod } from '../../shared/format';
+import { savingsLinkByTransaction } from '../../shared/savings';
 import type { Transaction } from '../../shared/types';
 import { PeriodSelector } from '../components/flows/PeriodSelector';
 import { TagEditModal } from '../components/flows/TagEditModal';
@@ -13,6 +23,8 @@ import { useStore } from '../store';
 export default function Transactions() {
   const transactions = useStore((s) => s.transactions);
   const settings = useStore((s) => s.settings);
+  const savingsMovements = useStore((s) => s.savingsMovements);
+  const savingsPots = useStore((s) => s.savingsPots);
   const patchTransaction = useStore((s) => s.patchTransaction);
   const deleteTransaction = useStore((s) => s.deleteTransaction);
   const setPeriod = useStore((s) => s.setPeriod);
@@ -31,6 +43,20 @@ export default function Transactions() {
   const period = settings.selectedPeriod;
   // One stable "now" per render pass, unified with how Dashboard computes its date math.
   const now = useMemo(() => new Date(), []);
+
+  const savingsLinks = useMemo(
+    () => savingsLinkByTransaction(savingsMovements),
+    [savingsMovements],
+  );
+  const savingsPotNames = useMemo(
+    () => new Map(savingsPots.map((p) => [p.id, p.name])),
+    [savingsPots],
+  );
+  function linkedPotName(txId: string): string | null {
+    const link = savingsLinks.get(txId);
+    if (!link) return null;
+    return savingsPotNames.get(link.potId) ?? 'Savings pot';
+  }
 
   const noLocalFilters = search.trim() === '' && account === 'all' && category === 'all';
 
@@ -75,10 +101,11 @@ export default function Transactions() {
 
   async function handleDelete() {
     if (!deleteTx) return;
+    const linked = savingsLinks.has(deleteTx.id);
     setDeleting(true);
     try {
       await deleteTransaction(deleteTx.id);
-      toast('success', 'Transaction deleted.');
+      toast('success', linked ? 'Transaction deleted and pot restored.' : 'Transaction deleted.');
       setDeleteTx(null);
     } catch (e) {
       toast('error', e instanceof Error ? e.message : 'Could not delete the transaction.');
@@ -191,6 +218,7 @@ export default function Transactions() {
                     key={t.id}
                     tx={t}
                     categories={settings.categories}
+                    savingsPotName={linkedPotName(t.id)}
                     onCategoryChange={handleCategoryChange}
                     onRemoveTag={handleRemoveTag}
                     onAddTag={() => setTagEditTx(t)}
@@ -207,6 +235,7 @@ export default function Transactions() {
                 key={t.id}
                 tx={t}
                 categories={settings.categories}
+                savingsPotName={linkedPotName(t.id)}
                 onCategoryChange={handleCategoryChange}
                 onRemoveTag={handleRemoveTag}
                 onAddTag={() => setTagEditTx(t)}
@@ -241,6 +270,17 @@ export default function Transactions() {
             {fmtSigned(deleteTx.amount, deleteTx.type)} on {fmtDate(deleteTx.date)}) permanently. This can&apos;t be
             undone.
           </p>
+          {linkedPotName(deleteTx.id) && (
+            <p className="mt-3 rounded-lg bg-accent-soft px-3 py-2 text-xs text-accent">
+              This expense was paid from{' '}
+              <span className="font-medium">{linkedPotName(deleteTx.id)}</span>. Deleting it also
+              returns{' '}
+              {fmtCurrency(
+                Math.abs(savingsLinks.get(deleteTx.id)?.amount ?? deleteTx.amount),
+              )}{' '}
+              to that pot.
+            </p>
+          )}
         </Modal>
       )}
     </div>
@@ -334,21 +374,45 @@ function CategorySelect({
 interface RowProps {
   tx: Transaction;
   categories: string[];
+  savingsPotName: string | null;
   onCategoryChange: (id: string, category: string) => Promise<void>;
   onRemoveTag: (tx: Transaction, tag: string) => void;
   onAddTag: () => void;
   onDelete: () => void;
 }
 
-function TransactionRow({ tx, categories, onCategoryChange, onRemoveTag, onAddTag, onDelete }: RowProps) {
+function SavingsLinkBadge({ potName }: { potName: string }) {
+  return (
+    <span
+      className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent"
+      title={`Paid from savings pot: ${potName}`}
+    >
+      <PiggyBank className="size-3 shrink-0" aria-hidden />
+      <span className="truncate">Paid from: {potName}</span>
+    </span>
+  );
+}
+
+function TransactionRow({
+  tx,
+  categories,
+  savingsPotName,
+  onCategoryChange,
+  onRemoveTag,
+  onAddTag,
+  onDelete,
+}: RowProps) {
   return (
     <tr>
       <td className="whitespace-nowrap px-4 py-2.5 text-muted">{fmtDate(tx.date)}</td>
       <td className="px-4 py-2.5">
-        <span className="flex items-center gap-1.5 font-medium">
-          <span className="truncate">{tx.merchant}</span>
-          {tx.receipt && <Paperclip className="size-3.5 shrink-0 text-muted" aria-label="Has a receipt attached" />}
-        </span>
+        <div className="min-w-0">
+          <span className="flex items-center gap-1.5 font-medium">
+            <span className="truncate">{tx.merchant}</span>
+            {tx.receipt && <Paperclip className="size-3.5 shrink-0 text-muted" aria-label="Has a receipt attached" />}
+          </span>
+          {savingsPotName && <SavingsLinkBadge potName={savingsPotName} />}
+        </div>
       </td>
       <td className="px-4 py-2.5">
         <div className="w-40">
@@ -390,7 +454,15 @@ function TransactionRow({ tx, categories, onCategoryChange, onRemoveTag, onAddTa
   );
 }
 
-function TransactionCard({ tx, categories, onCategoryChange, onRemoveTag, onAddTag, onDelete }: RowProps) {
+function TransactionCard({
+  tx,
+  categories,
+  savingsPotName,
+  onCategoryChange,
+  onRemoveTag,
+  onAddTag,
+  onDelete,
+}: RowProps) {
   return (
     <div className="rounded-card border border-border bg-surface p-4">
       <div className="flex items-start justify-between gap-3">
@@ -402,6 +474,7 @@ function TransactionCard({ tx, categories, onCategoryChange, onRemoveTag, onAddT
           <p className="text-xs text-muted">
             {fmtDate(tx.date)} · {tx.account}
           </p>
+          {savingsPotName && <SavingsLinkBadge potName={savingsPotName} />}
         </div>
         <span className={`shrink-0 font-semibold tabular-nums ${tx.type === 'income' ? 'text-positive' : 'text-ink'}`}>
           {fmtSigned(tx.amount, tx.type)}

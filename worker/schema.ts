@@ -113,6 +113,30 @@ export const SCHEMA_STATEMENTS = [
     createdAt TEXT NOT NULL,
     pageCount INTEGER
   )`,
+  `CREATE TABLE IF NOT EXISTS savings_pots (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('permanent','monthly')),
+    target REAL,
+    targetDate TEXT,
+    note TEXT,
+    archived INTEGER NOT NULL DEFAULT 0,
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS savings_movements (
+    id TEXT PRIMARY KEY,
+    potId TEXT NOT NULL,
+    date TEXT NOT NULL,
+    amount REAL NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('opening','deposit','withdrawal','transfer_in','transfer_out','adjustment')),
+    note TEXT NOT NULL DEFAULT '',
+    transactionId TEXT,
+    transferGroupId TEXT,
+    createdAt TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_savings_movements_pot ON savings_movements(potId, date, createdAt)`,
+  `CREATE INDEX IF NOT EXISTS idx_savings_movements_tx ON savings_movements(transactionId)`,
 ];
 
 /**

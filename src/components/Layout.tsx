@@ -1,8 +1,8 @@
 // Application shell: desktop sidebar (238px) + sticky top bar (76px);
 // mobile compact top bar + horizontally scrollable bottom nav. The nav is kept
-// focused on the household's daily workflow — Dashboard, Transactions, Budgets,
-// Cut costs, Recurring, Subscriptions and Settings. Secondary pages (Goals,
-// Documents, Rules) remain routable by URL without cluttering the nav.
+// focused on the household's daily workflow — Dashboard, Transactions, Savings,
+// Budgets, Cut costs, Recurring, Subscriptions and Settings. Secondary pages
+// (Goals, Documents, Rules) remain routable by URL without cluttering the nav.
 import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -14,6 +14,7 @@ import {
   Scissors,
   Settings as SettingsIcon,
   Upload,
+  Vault,
   Wallet,
   X,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ import { UsdToggle } from './UsdToggle';
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
+  { to: '/savings', label: 'Savings', icon: Vault },
   { to: '/budgets', label: 'Budgets', icon: PiggyBank },
   { to: '/cut-costs', label: 'Cut costs', icon: Scissors },
   { to: '/recurring', label: 'Recurring', icon: Repeat },

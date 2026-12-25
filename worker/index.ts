@@ -43,6 +43,19 @@ import { readDocuments, readRules, readTags, readTransactions } from './queries'
 import { ensureSchema } from './schema';
 import { readSettings, writeSettings } from './settingsStore';
 import {
+  addSavingsDeposit,
+  adjustSavingsPot,
+  createSavingsPot,
+  deleteSavingsMovement,
+  deleteSavingsPot,
+  deleteTransactionWithSavingsLink,
+  readSavingsMovements,
+  readSavingsPots,
+  spendFromSavings,
+  transferSavings,
+  updateSavingsPot,
+} from './savings';
+import {
   abortClientStatement,
   beginClientStatement,
   clientStatementRound,
@@ -96,14 +109,17 @@ app.use('/api/*', async (c, next) => {
 
 app.get('/api/state', async (c) => {
   const db = c.env.DB;
-  const [transactions, tags, rules, settings, documents, inboxEmails] = await Promise.all([
-    readTransactions(db),
-    readTags(db),
-    readRules(db),
-    readSettings(db),
-    readDocuments(db),
-    readInboxEmails(db),
-  ]);
+  const [transactions, tags, rules, settings, documents, inboxEmails, savingsPots, savingsMovements] =
+    await Promise.all([
+      readTransactions(db),
+      readTags(db),
+      readRules(db),
+      readSettings(db),
+      readDocuments(db),
+      readInboxEmails(db),
+      readSavingsPots(db),
+      readSavingsMovements(db),
+    ]);
   // Extractions and statement jobs are scoped to the documents just returned,
   // so these reads are bounded by the same cap rather than growing with the vault.
   const documentIds = documents.map((d) => d.id);
@@ -128,6 +144,8 @@ app.get('/api/state', async (c) => {
     ruleSuggestions,
     merchantQuestions,
     inboxEmails,
+    savingsPots,
+    savingsMovements,
     buildId: BUILD_ID,
   };
   return c.json(payload);
@@ -142,6 +160,8 @@ app.delete('/api/state', async (c) => {
   const wipedAt = new Date().toISOString();
 
   await db.batch([
+    db.prepare('DELETE FROM savings_movements'),
+    db.prepare('DELETE FROM savings_pots'),
     db.prepare('DELETE FROM transactions'),
     db.prepare('DELETE FROM documents'),
     db.prepare('DELETE FROM extractions'),
@@ -271,9 +291,49 @@ app.patch('/api/transactions/:id', async (c) => {
 
 app.delete('/api/transactions/:id', async (c) => {
   // Idempotent on purpose: deleting an already-deleted row is a success.
-  await c.env.DB.prepare('DELETE FROM transactions WHERE id = ?').bind(c.req.param('id')).run();
+  // An expense paid from a savings pot also removes its linked withdrawal so
+  // the pot balance is restored atomically (single D1 batch).
+  await deleteTransactionWithSavingsLink(c.env.DB, c.req.param('id'));
   return c.json({ ok: true });
 });
+
+// ---------------------------------------------------------------------------
+// Savings pots + movement ledger. Balances are derived from movements only;
+// all writes validate the result server-side.
+// ---------------------------------------------------------------------------
+
+app.post('/api/savings/pots', async (c) =>
+  c.json(await createSavingsPot(c.env.DB, await readJson(c))),
+);
+
+app.patch('/api/savings/pots/:id', async (c) =>
+  c.json(await updateSavingsPot(c.env.DB, c.req.param('id'), await readJson(c))),
+);
+
+app.delete('/api/savings/pots/:id', async (c) => {
+  await deleteSavingsPot(c.env.DB, c.req.param('id'));
+  return c.json({ ok: true });
+});
+
+app.post('/api/savings/deposit', async (c) =>
+  c.json(await addSavingsDeposit(c.env.DB, await readJson(c))),
+);
+
+app.post('/api/savings/spend', async (c) =>
+  c.json(await spendFromSavings(c.env.DB, await readJson(c))),
+);
+
+app.post('/api/savings/transfer', async (c) =>
+  c.json(await transferSavings(c.env.DB, await readJson(c))),
+);
+
+app.post('/api/savings/adjust', async (c) =>
+  c.json(await adjustSavingsPot(c.env.DB, await readJson(c))),
+);
+
+app.delete('/api/savings/movements/:id', async (c) =>
+  c.json(await deleteSavingsMovement(c.env.DB, c.req.param('id'))),
+);
 
 // ---------------------------------------------------------------------------
 // Preferences (spec §4.5)

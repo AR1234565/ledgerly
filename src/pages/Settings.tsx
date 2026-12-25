@@ -4,7 +4,9 @@
 import { AlertTriangle, Coins, ExternalLink, FolderSync, Mail, MessageCircle, Radar, RotateCcw, Sparkles, Wallet, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { fmtBaseCurrency, fmtCurrency, getBaseCurrency } from '../../shared/format';
+import { savingsTotals } from '../../shared/savings';
 import type { StatementPack } from '../../shared/packs/spec';
+import { Link } from 'react-router-dom';
 import type { AiProvider, BriefingCadence } from '../../shared/types';
 import type { BriefingPreview } from '../api';
 import { CurrencySelect } from '../components/CurrencySelect';
@@ -1749,6 +1751,9 @@ function NetWorthSection({
   const [liabilitiesDraft, setLiabilitiesDraft] = useState(String(liabilitiesTotal));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingsPots = useStore((s) => s.savingsPots);
+  const savingsMovements = useStore((s) => s.savingsMovements);
+  const savings = savingsTotals(savingsPots, savingsMovements);
 
   // This section stays mounted across a danger-zone wipe (spec §16.5), which
   // resets assetsTotal/liabilitiesTotal to 0 outside of user input — resync
@@ -1762,7 +1767,11 @@ function NetWorthSection({
   const previewAssets = Number(assetsDraft);
   const previewLiabilities = Number(liabilitiesDraft);
   const validPreview = Number.isFinite(previewAssets) && Number.isFinite(previewLiabilities);
-  const preview = validPreview ? previewAssets - previewLiabilities : null;
+  const otherPreview = validPreview ? previewAssets - previewLiabilities : null;
+  const totalPreview =
+    otherPreview !== null
+      ? Math.round((otherPreview + savings.total) * 100) / 100
+      : null;
 
   async function handleSave() {
     if (!Number.isFinite(previewAssets) || previewAssets < 0) {
@@ -1791,13 +1800,18 @@ function NetWorthSection({
           <Wallet className="size-5" aria-hidden />
         </span>
         <p className="text-sm text-muted">
-          Net worth is your total assets minus your total liabilities — it is not calculated from
-          monthly income minus expenses. Enter your own totals below in {getBaseCurrency()}.
+          Net worth is your other assets minus your liabilities, plus your savings pots. It is not
+          calculated from monthly income minus expenses. Enter your own totals below in{' '}
+          {getBaseCurrency()}, excluding money already in savings pots — pot balances are added
+          automatically so they are never counted twice.
         </p>
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label={`Total assets (${getBaseCurrency()})`}>
+        <Field
+          label={`Other assets (excluding savings pots) (${getBaseCurrency()})`}
+          hint="Do not include money already in savings pots — they are added automatically below."
+        >
           <Input
             type="number"
             inputMode="decimal"
@@ -1819,9 +1833,39 @@ function NetWorthSection({
         </Field>
       </div>
 
+      <div className="mt-4 rounded-xl border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <p className="text-sm font-medium">Savings pots (added automatically)</p>
+          <p className="text-sm font-semibold tabular-nums">{fmtCurrency(savings.total)}</p>
+        </div>
+        <p className="mt-1 text-xs text-muted">
+          Permanent {fmtCurrency(savings.permanent)} · Monthly {fmtCurrency(savings.monthly)}
+        </p>
+        <Link
+          to="/savings"
+          className="mt-2 inline-flex text-xs font-medium text-accent hover:underline"
+        >
+          Manage savings pots
+        </Link>
+      </div>
+
       <div className="mt-4 rounded-xl border border-border bg-canvas px-4 py-3">
-        <p className="text-xs font-medium text-muted">Live preview</p>
-        <p className="mt-1 text-lg font-semibold">{preview !== null ? fmtCurrency(preview) : '—'}</p>
+        <p className="text-xs font-medium text-muted">Live net worth preview</p>
+        <p className="mt-1 text-lg font-semibold">
+          {totalPreview !== null ? fmtCurrency(totalPreview) : '—'}
+        </p>
+        {otherPreview !== null && (
+          <div className="mt-2 space-y-0.5 text-xs text-muted">
+            <p>
+              Other net worth ({fmtCurrency(previewAssets)} assets −{' '}
+              {fmtCurrency(previewLiabilities)} liabilities) = {fmtCurrency(otherPreview)}
+            </p>
+            <p>
+              + Savings pots (Permanent {fmtCurrency(savings.permanent)} · Monthly{' '}
+              {fmtCurrency(savings.monthly)}) = {fmtCurrency(savings.total)}
+            </p>
+          </div>
+        )}
       </div>
 
       {configured && (

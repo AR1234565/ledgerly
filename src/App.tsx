@@ -11,6 +11,7 @@ import Documents from './pages/Documents';
 import Goals from './pages/Goals';
 import Recurring from './pages/Recurring';
 import Rules from './pages/Rules';
+import Savings from './pages/Savings';
 import Settings from './pages/Settings';
 import Subscriptions from './pages/Subscriptions';
 import Transactions from './pages/Transactions';
@@ -58,6 +59,7 @@ export default function App() {
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="transactions" element={<Transactions />} />
+        <Route path="savings" element={<Savings />} />
         <Route path="recurring" element={<Recurring />} />
         <Route path="subscriptions" element={<Subscriptions />} />
         <Route path="budgets" element={<Budgets />} />

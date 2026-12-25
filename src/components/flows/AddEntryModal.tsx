@@ -1,8 +1,10 @@
 // Global "Add entry" modal (spec §7.3). Amount/merchant always start blank;
 // date defaults to today but stays editable. Validates before saving, then
 // persists the transaction (and the receipt file, if any) through the store.
+import { AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
-import { getBaseCurrency, todayISO } from '../../../shared/format';
+import { fmtCurrency, getBaseCurrency, todayISO } from '../../../shared/format';
+import { activeSavingsPots, potBalance } from '../../../shared/savings';
 import { MAX_FILE_BYTES, type TxType } from '../../../shared/types';
 import { useStore } from '../../store';
 import { Button, Field, InlineError, Input, Modal, Select, SegmentedControl, TagPill } from '../ui';
@@ -17,9 +19,13 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
   const usdView = useStore((s) => s.usdView);
   const base = getBaseCurrency();
   const allTags = useStore((s) => s.tags);
+  const savingsPots = useStore((s) => s.savingsPots);
+  const savingsMovements = useStore((s) => s.savingsMovements);
   const addTransactions = useStore((s) => s.addTransactions);
+  const savingsSpend = useStore((s) => s.savingsSpend);
   const uploadDocuments = useStore((s) => s.uploadDocuments);
   const toast = useStore((s) => s.toast);
+  const activePots = activeSavingsPots(savingsPots);
 
   const [type, setType] = useState<TxType>('expense');
   const [amount, setAmount] = useState('');
@@ -29,6 +35,8 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
   const [account, setAccount] = useState(settings.accounts[0] ?? '');
   const [tags, setTags] = useState<string[]>([]);
   const [newTag, setNewTag] = useState('');
+  const [paidFromPotId, setPaidFromPotId] = useState('');
+  const [confirmPermanent, setConfirmPermanent] = useState(false);
   const [hasReceipt, setHasReceipt] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
@@ -36,6 +44,10 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
 
   const noAccounts = settings.accounts.length === 0;
   const noCategories = settings.categories.length === 0;
+  const selectedPot =
+    type === 'expense' && paidFromPotId
+      ? activePots.find((p) => p.id === paidFromPotId) ?? null
+      : null;
 
   function toggleTag(name: string) {
     setTags((prev) => (prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name]));
@@ -62,9 +74,43 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
       return setError(`That file is over the 20 MB limit (${(file.size / (1024 * 1024)).toFixed(1)} MB).`);
     }
 
+    if (type === 'expense' && paidFromPotId) {
+      if (!selectedPot) {
+        return setError('Choose an active savings pot, or switch back to a regular account.');
+      }
+      const available = potBalance(selectedPot.id, savingsMovements);
+      if (Math.round(amountNum * 100) / 100 > Math.round(available * 100) / 100) {
+        return setError(
+          `Only ${fmtCurrency(available)} is available in “${selectedPot.name}”.`,
+        );
+      }
+      if (selectedPot.kind === 'permanent' && !confirmPermanent) {
+        return setError('Confirm that you understand this will reduce your Permanent savings.');
+      }
+    }
+
     setSaving(true);
     setError(null);
     try {
+      if (selectedPot) {
+        await savingsSpend({
+          potId: selectedPot.id,
+          date,
+          amount: Math.round(amountNum * 100) / 100,
+          merchant: merchant.trim(),
+          category,
+          account,
+          tags,
+          receipt: hasReceipt && !!file,
+        });
+        if (hasReceipt && file) {
+          await uploadDocuments([file]);
+        }
+        toast('success', `Expense added from “${selectedPot.name}”.`);
+        onClose();
+        return;
+      }
+
       const res = await addTransactions([
         {
           date,
@@ -120,7 +166,18 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
       <div className="space-y-4">
         <InlineError message={error} />
 
-        <SegmentedControl ariaLabel="Entry type" options={TYPE_OPTIONS} value={type} onChange={setType} />
+        <SegmentedControl
+          ariaLabel="Entry type"
+          options={TYPE_OPTIONS}
+          value={type}
+          onChange={(next) => {
+            setType(next);
+            if (next !== 'expense') {
+              setPaidFromPotId('');
+              setConfirmPermanent(false);
+            }
+          }}
+        />
 
         <div className="grid grid-cols-2 gap-3">
           <Field
@@ -178,6 +235,55 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
             )}
           </Field>
         </div>
+
+        {type === 'expense' && activePots.length > 0 && (
+          <div className="space-y-3">
+            <Field
+              label="Paid from savings (optional)"
+              hint="Choose a pot to record this expense as a withdrawal from that pot. The pot balance drops immediately; it still counts as spending."
+            >
+              <Select
+                value={paidFromPotId}
+                onChange={(e) => {
+                  setPaidFromPotId(e.target.value);
+                  setConfirmPermanent(false);
+                }}
+              >
+                <option value="">Regular account (not savings)</option>
+                {activePots.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.kind === 'permanent' ? 'Permanent' : 'Monthly'} · {p.name} —{' '}
+                    {fmtCurrency(potBalance(p.id, savingsMovements))}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {selectedPot?.kind === 'permanent' && (
+              <div className="rounded-xl border border-caution/40 bg-caution-soft p-4">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-caution" aria-hidden />
+                  <div className="min-w-0 space-y-2">
+                    <p className="text-sm font-medium text-ink">
+                      This spends from your Permanent savings.
+                    </p>
+                    <p className="text-xs text-muted">
+                      The pot balance will drop immediately when you save this entry.
+                    </p>
+                    <label className="flex min-h-11 items-start gap-2.5 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={confirmPermanent}
+                        onChange={(e) => setConfirmPermanent(e.target.checked)}
+                        className="mt-0.5 size-5 shrink-0 rounded border-border accent-accent"
+                      />
+                      <span>I understand — spend from Permanent savings.</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div>
           <p className="mb-1.5 text-sm font-medium">Tags</p>

@@ -108,6 +108,122 @@ export interface Goal {
   note?: string;
 }
 
+// ---------------------------------------------------------------------------
+// Savings pots + movement ledger. Balances are always derived from movements
+// (never edited directly); all amounts are stored in the base currency (PKR).
+// ---------------------------------------------------------------------------
+
+export type SavingsPotKind = 'permanent' | 'monthly';
+
+export interface SavingsPot {
+  id: string;
+  name: string;
+  kind: SavingsPotKind;
+  target: number | null;
+  targetDate: string | null;
+  note: string | null;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SavingsMovementKind =
+  | 'opening'
+  | 'deposit'
+  | 'withdrawal'
+  | 'transfer_in'
+  | 'transfer_out'
+  | 'adjustment';
+
+export interface SavingsMovement {
+  id: string;
+  potId: string;
+  date: string; // YYYY-MM-DD
+  /** Signed base-currency delta: positive adds to the pot, negative removes. */
+  amount: number;
+  kind: SavingsMovementKind;
+  note: string;
+  /** Linked expense transaction for a withdrawal, else null. */
+  transactionId: string | null;
+  /** Links the two sides of a pot-to-pot transfer, else null. */
+  transferGroupId: string | null;
+  createdAt: string;
+}
+
+/** POST /api/savings/pots */
+export interface SavingsPotInput {
+  name: string;
+  kind: SavingsPotKind;
+  target?: number | null;
+  targetDate?: string | null;
+  note?: string | null;
+  openingBalance?: number;
+  openingDate?: string;
+}
+
+/** PATCH /api/savings/pots/:id */
+export interface SavingsPotPatch {
+  name?: string;
+  kind?: SavingsPotKind;
+  target?: number | null;
+  targetDate?: string | null;
+  note?: string | null;
+  archived?: boolean;
+}
+
+/** POST /api/savings/deposit */
+export interface SavingsDepositInput {
+  potId: string;
+  date: string;
+  amount: number;
+  note?: string;
+}
+
+/** POST /api/savings/spend — creates an expense + linked pot withdrawal. */
+export interface SavingsSpendInput {
+  potId: string;
+  date: string;
+  amount: number;
+  merchant: string;
+  category?: string;
+  account?: string;
+  tags?: string[];
+  receipt?: boolean;
+  note?: string;
+}
+
+/** POST /api/savings/transfer */
+export interface SavingsTransferInput {
+  fromPotId: string;
+  toPotId: string;
+  date: string;
+  amount: number;
+  note?: string;
+}
+
+/** POST /api/savings/adjust */
+export interface SavingsAdjustInput {
+  potId: string;
+  date: string;
+  delta: number;
+  note: string;
+}
+
+export interface SavingsSpendResult {
+  movement: SavingsMovement;
+  transaction: Transaction;
+}
+
+export interface SavingsPotCreateResult {
+  pot: SavingsPot;
+  movements: SavingsMovement[];
+}
+
+export interface SavingsMovementDeleteResult {
+  ok: true;
+  deletedTransactionIds: string[];
+}
+
 export interface DriveSyncMeta {
   folderName?: string;
   folderUrl?: string;
@@ -278,6 +394,10 @@ export interface StatePayload {
   merchantQuestions?: MerchantQuestion[];
   /** Mail-in feed inbox (sprint 8): newest first, capped at 100. */
   inboxEmails?: InboxEmail[];
+  /** Savings pots (additive feature) — active + archived. */
+  savingsPots?: SavingsPot[];
+  /** Savings movement history, newest first. */
+  savingsMovements?: SavingsMovement[];
   /** Build id of the deployment serving this response (version-skew detection); absent on older servers. */
   buildId?: string;
 }
