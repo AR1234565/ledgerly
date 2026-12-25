@@ -3,7 +3,9 @@
 import { useState } from 'react';
 import { fmtBaseCurrency, getBaseCurrency, todayISO } from '../../../shared/format';
 import type { Cadence, RecurringItem } from '../../../shared/types';
+import { useStore } from '../../store';
 import { Button, Field, InlineError, Input, Modal, Select } from '../ui';
+import { CreatableSelect, isCreateSentinel } from './CreatableSelect';
 import { Toggle } from './Toggle';
 
 const CADENCE_OPTIONS: { value: Cadence; label: string }[] = [
@@ -19,22 +21,29 @@ export function RecurringItemModal({
   categories,
   accounts,
   initial,
+  preset,
   onClose,
   onSave,
 }: {
   nameLabel: string;
   categories: string[];
   accounts: string[];
+  /** Edit mode: the saved item being edited. */
   initial?: RecurringItem;
+  /** Add-mode pre-fill (e.g. "Mark as recurring" on a transaction): field
+   *  values only — the modal stays titled "Add" and saves a NEW item. */
+  preset?: Partial<Pick<RecurringItem, 'name' | 'category' | 'amount' | 'cadence' | 'nextDate' | 'account'>>;
   onClose: () => void;
   onSave: (item: RecurringItem) => Promise<void>;
 }) {
-  const [name, setName] = useState(initial?.name ?? '');
-  const [category, setCategory] = useState(initial?.category ?? categories[0] ?? '');
-  const [amount, setAmount] = useState(initial ? String(initial.amount) : '');
-  const [cadence, setCadence] = useState<Cadence>(initial?.cadence ?? 'monthly');
-  const [nextDate, setNextDate] = useState(initial?.nextDate ?? todayISO());
-  const [account, setAccount] = useState(initial?.account ?? '');
+  const [name, setName] = useState(initial?.name ?? preset?.name ?? '');
+  const [category, setCategory] = useState(
+    initial?.category ?? preset?.category ?? categories[0] ?? '',
+  );
+  const [amount, setAmount] = useState(initial ? String(initial.amount) : preset?.amount != null ? String(preset.amount) : '');
+  const [cadence, setCadence] = useState<Cadence>(initial?.cadence ?? preset?.cadence ?? 'monthly');
+  const [nextDate, setNextDate] = useState(initial?.nextDate ?? preset?.nextDate ?? todayISO());
+  const [account, setAccount] = useState(initial?.account ?? preset?.account ?? '');
   const [active, setActive] = useState(initial?.active ?? true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -46,8 +55,8 @@ export function RecurringItemModal({
       setError(`Enter a ${nameLabel.toLowerCase()}.`);
       return;
     }
-    if (!category) {
-      setError('Choose a category.');
+    if (isCreateSentinel(category) || !category) {
+      setError('Choose a category — or create one with ＋ New category….');
       return;
     }
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
@@ -68,7 +77,7 @@ export function RecurringItemModal({
         amount: Math.round(parsedAmount * 100) / 100,
         cadence,
         nextDate,
-        account: account || undefined,
+        account: isCreateSentinel(account) ? undefined : account || undefined,
         active,
         // Provenance survives an edit (the chip stays truthful); a manual add
         // simply never had one.
@@ -102,13 +111,17 @@ export function RecurringItemModal({
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={nameLabel} />
         </Field>
         <Field label="Category">
-          <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-            {categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </Select>
+          <CreatableSelect
+            ariaLabel="Category"
+            value={category}
+            onChange={setCategory}
+            options={categories}
+            createLabel="＋ New category…"
+            onCreate={async (name) => {
+              const fresh = useStore.getState().settings.categories;
+              await useStore.getState().updatePreferences({ categories: [...fresh, name] });
+            }}
+          />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label={`Amount (${getBaseCurrency()})`}>
@@ -137,14 +150,18 @@ export function RecurringItemModal({
             <Input type="date" value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
           </Field>
           <Field label="Account (optional)">
-            <Select value={account} onChange={(e) => setAccount(e.target.value)}>
-              <option value="">No account</option>
-              {accounts.map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                </option>
-              ))}
-            </Select>
+            <CreatableSelect
+              ariaLabel="Account"
+              value={account}
+              onChange={setAccount}
+              options={accounts}
+              createLabel="＋ New account…"
+              emptyOptionLabel="No account"
+              onCreate={async (name) => {
+                const fresh = useStore.getState().settings.accounts;
+                await useStore.getState().updatePreferences({ accounts: [...fresh, name] });
+              }}
+            />
           </Field>
         </div>
         <div className="flex items-center justify-between rounded-xl border border-border px-3 py-2">

@@ -3,15 +3,25 @@
 // persists the transaction (and the receipt file, if any) through the store.
 import { AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
-import { fmtCurrency, getBaseCurrency, todayISO } from '../../../shared/format';
+import { fmtCurrency, fmtDate, getBaseCurrency, todayISO } from '../../../shared/format';
+import { nextCadenceDate, normalizeMerchant } from '../../../shared/detection';
 import { activeSavingsPots, potBalance } from '../../../shared/savings';
-import { MAX_FILE_BYTES, type TxType } from '../../../shared/types';
+import { MAX_FILE_BYTES, type Cadence, type RecurringItem, type TxType } from '../../../shared/types';
 import { useStore } from '../../store';
+import { CreatableSelect, isCreateSentinel } from '../manage/CreatableSelect';
 import { Button, Field, InlineError, Input, Modal, Select, SegmentedControl, TagPill } from '../ui';
 
 const TYPE_OPTIONS: { value: TxType; label: string }[] = [
   { value: 'expense', label: 'Expense' },
   { value: 'income', label: 'Income' },
+];
+
+const CADENCE_OPTIONS: { value: Cadence; label: string }[] = [
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'biweekly', label: 'Biweekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'quarterly', label: 'Quarterly' },
+  { value: 'annual', label: 'Annual' },
 ];
 
 export function AddEntryModal({ onClose }: { onClose: () => void }) {
@@ -37,17 +47,24 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
   const [newTag, setNewTag] = useState('');
   const [paidFromPotId, setPaidFromPotId] = useState('');
   const [confirmPermanent, setConfirmPermanent] = useState(false);
+  const [isRecurring, setIsRecurring] = useState(false);
+  const [recurringCadence, setRecurringCadence] = useState<Cadence>('monthly');
   const [hasReceipt, setHasReceipt] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const noAccounts = settings.accounts.length === 0;
-  const noCategories = settings.categories.length === 0;
   const selectedPot =
     type === 'expense' && paidFromPotId
       ? activePots.find((p) => p.id === paidFromPotId) ?? null
       : null;
+  // The create-in-place field briefly parks the sentinel in form state; for
+  // validation it must read as "nothing selected yet".
+  const realCategory = isCreateSentinel(category) ? '' : category;
+  const realAccount = isCreateSentinel(account) ? '' : account;
+  // Recurring collection applies to plain account expenses only — a
+  // savings-funded withdrawal has its own flow on the Savings page.
+  const canBeRecurring = type === 'expense' && !paidFromPotId;
 
   function toggleTag(name: string) {
     setTags((prev) => (prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name]));
@@ -65,8 +82,8 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
     if (!merchant.trim()) return setError(type === 'income' ? 'Enter a source.' : 'Enter a merchant.');
     if (!Number.isFinite(amountNum) || amountNum <= 0) return setError('Enter an amount greater than 0.');
     if (!date) return setError('Choose a date.');
-    if (noCategories || !category) return setError('Add a category in Settings first.');
-    if (noAccounts || !account) return setError('Add an account in Settings first.');
+    if (!realCategory) return setError('Choose a category — or create one with ＋ New category….');
+    if (!realAccount) return setError('Choose an account — or create one with ＋ New account….');
     if (hasReceipt && !file) return setError('Choose a file to attach, or uncheck the receipt option.');
     // Pre-check before the transaction is saved — an oversized receipt must
     // never leave a saved transaction behind a failed upload (spec §8.3/§20).
@@ -138,11 +155,49 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
         await uploadDocuments([file]);
       }
       toast('success', 'Transaction added.');
+      if (isRecurring && type === 'expense') {
+        await addRecurringFromEntry();
+      }
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the transaction.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  /**
+   * Collect this payment into the Recurring tab when the user checked the
+   * "recurring" box. Runs AFTER the transaction is safely saved — a failure
+   * here (e.g. an offline settings write) must never lose the payment, so it
+   * degrades to an error toast. Duplicate names never create duplicate items.
+   */
+  async function addRecurringFromEntry() {
+    const name = merchant.trim();
+    const amountNum = Number(amount);
+    const nextDate = nextCadenceDate(date, recurringCadence, Number(date.slice(8, 10)));
+    const fresh = useStore.getState().settings.recurring;
+    if (
+      fresh.some((r) => normalizeMerchant(r.name) === normalizeMerchant(name))
+    ) {
+      toast('error', `“${name}” is already in Recurring payments — nothing new added.`);
+      return;
+    }
+    try {
+      const item: RecurringItem = {
+        id: crypto.randomUUID(),
+        name,
+        category: realCategory,
+        amount: Math.round(amountNum * 100) / 100,
+        cadence: recurringCadence,
+        nextDate,
+        account: realAccount,
+        active: true,
+      };
+      await useStore.getState().updatePreferences({ recurring: [...fresh, item] });
+      toast('success', `Added to Recurring — next due ${fmtDate(nextDate)}.`);
+    } catch (e) {
+      toast('error', e instanceof Error ? e.message : 'Could not add it to Recurring payments.');
     }
   }
 
@@ -175,6 +230,7 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
             if (next !== 'expense') {
               setPaidFromPotId('');
               setConfirmPermanent(false);
+              setIsRecurring(false);
             }
           }}
         />
@@ -209,32 +265,68 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Category">
-            {noCategories ? (
-              <p className="text-xs text-muted">Add a category in Settings first.</p>
-            ) : (
-              <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-                {settings.categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </Select>
-            )}
+            <CreatableSelect
+              ariaLabel="Category"
+              value={category}
+              onChange={setCategory}
+              options={settings.categories}
+              createLabel="＋ New category…"
+              onCreate={async (name) => {
+                const fresh = useStore.getState().settings.categories;
+                await useStore.getState().updatePreferences({ categories: [...fresh, name] });
+              }}
+            />
           </Field>
           <Field label="Account">
-            {noAccounts ? (
-              <p className="text-xs text-muted">Add an account in Settings first.</p>
-            ) : (
-              <Select value={account} onChange={(e) => setAccount(e.target.value)}>
-                {settings.accounts.map((a) => (
-                  <option key={a} value={a}>
-                    {a}
-                  </option>
-                ))}
-              </Select>
-            )}
+            <CreatableSelect
+              ariaLabel="Account"
+              value={account}
+              onChange={setAccount}
+              options={settings.accounts}
+              createLabel="＋ New account…"
+              onCreate={async (name) => {
+                const fresh = useStore.getState().settings.accounts;
+                await useStore.getState().updatePreferences({ accounts: [...fresh, name] });
+              }}
+            />
           </Field>
         </div>
+
+        {canBeRecurring && (
+          <div className="rounded-xl border border-border bg-canvas p-4">
+            <label className="flex min-h-11 items-center gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={isRecurring}
+                onChange={(e) => setIsRecurring(e.target.checked)}
+                className="size-5 shrink-0 rounded border-border accent-accent"
+              />
+              <span>
+                This is a recurring payment
+                <span className="block text-xs text-muted">
+                  Rent, school fee, maid salary… Collect it in the Recurring tab — next month
+                  it's one tap to record.
+                </span>
+              </span>
+            </label>
+            {isRecurring && (
+              <div className="mt-3 max-w-56">
+                <Field label="Repeats">
+                  <Select
+                    value={recurringCadence}
+                    onChange={(e) => setRecurringCadence(e.target.value as Cadence)}
+                  >
+                    {CADENCE_OPTIONS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+            )}
+          </div>
+        )}
 
         {type === 'expense' && activePots.length > 0 && (
           <div className="space-y-3">
@@ -247,6 +339,7 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
                 onChange={(e) => {
                   setPaidFromPotId(e.target.value);
                   setConfirmPermanent(false);
+                  if (e.target.value) setIsRecurring(false);
                 }}
               >
                 <option value="">Regular account (not savings)</option>

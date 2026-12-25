@@ -14,10 +14,15 @@
 // on the page (all suggestion cards, not just the one clicked, plus the
 // confirmed list's Add/Edit/Delete/Toggle) while ANY write from this page
 // is in flight, so writes are fully serialized and never actually overlap.
-import { Pencil, Plus, Radar, Trash2 } from 'lucide-react';
+import { CheckCircle2, Pencil, Plus, Radar, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { detectPatterns } from '../../../shared/detection';
 import { fmtCurrency, fmtDate, todayISO } from '../../../shared/format';
+import {
+  advanceRecurringItem,
+  recurringItemStatus,
+  type RecurringItemStatus,
+} from '../../../shared/recurring';
 import type { DetectedPattern, RecurringItem, Settings } from '../../../shared/types';
 import { useStore } from '../../store';
 import { Button, Card, EmptyState } from '../ui';
@@ -28,6 +33,7 @@ import {
   patternToItem,
 } from './commitmentTotals';
 import { ConfirmDialog } from './ConfirmDialog';
+import { RecurringPayModal } from './RecurringPayModal';
 import { PatternCard } from './PatternCard';
 import { RecurringItemModal } from './RecurringItemModal';
 import { Stat } from './Stat';
@@ -71,8 +77,10 @@ export function RecurringEngineView({
   const [pendingDelete, setPendingDelete] = useState<RecurringItem | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [payItem, setPayItem] = useState<RecurringItem | null>(null);
+  const [paying, setPaying] = useState(false);
   /** Any write from this page in flight — see the file-header note. */
-  const anyBusy = busyKey !== null || togglingId !== null || deleteBusy;
+  const anyBusy = busyKey !== null || togglingId !== null || deleteBusy || paying;
 
   const visibleSuggestions = useMemo(() => {
     const all = detectPatterns(transactions).filter((p) => p.kind === kind);
@@ -81,8 +89,18 @@ export function RecurringEngineView({
   }, [transactions, settings.dismissedPatterns, confirmedItems, kind]);
 
   const confirmedActive = confirmedItems.filter((i) => i.active);
-  const totals = computeCommitmentTotals(confirmedActive, visibleSuggestions);
   const today = todayISO();
+
+  /** Bills-mode status per confirmed item (Recurring page only). */
+  const statusById = useMemo(() => {
+    const map = new Map<string, RecurringItemStatus>();
+    if (kind !== 'recurring') return map;
+    for (const item of confirmedItems) {
+      map.set(item.id, recurringItemStatus(item, transactions, today));
+    }
+    return map;
+  }, [kind, confirmedItems, transactions, today]);
+  const totals = computeCommitmentTotals(confirmedActive, visibleSuggestions);
 
   async function handleKeep(pattern: DetectedPattern) {
     setBusyKey(`keep:${pattern.key}`);
@@ -127,6 +145,51 @@ export function RecurringEngineView({
       toast('error', e instanceof Error ? e.message : 'Could not update active status.');
     } finally {
       setTogglingId(null);
+    }
+  }
+
+  /**
+   * Mark as paid (Recurring page, bills mode): records a normal expense for
+   * this period — so it lands in Spending/budgets like any payment — and rolls
+   * the item forward: the saved amount becomes the amount just paid, and
+   * nextDate advances one period with the engine's calendar math.
+   */
+  async function handleMarkPaid(
+    item: RecurringItem,
+    input: { date: string; amount: number; category: string; account: string },
+  ) {
+    setPaying(true);
+    try {
+      await useStore.getState().addTransactions([
+        {
+          date: input.date,
+          merchant: item.name,
+          amount: input.amount,
+          type: 'expense',
+          category: input.category,
+          account: input.account,
+          tags: [],
+          receipt: false,
+          source: 'manual',
+        },
+      ]);
+      const fresh = useStore.getState().settings.recurring;
+      await updatePreferences({
+        recurring: fresh.map((r) =>
+          r.id === item.id
+            ? advanceRecurringItem({ ...r, amount: input.amount })
+            : r,
+        ),
+      });
+      toast(
+        'success',
+        `Recorded ${fmtCurrency(input.amount)} for “${item.name}” — next ${fmtDate(advanceRecurringItem({ ...item, amount: input.amount }).nextDate)}.`,
+      );
+      setPayItem(null);
+    } catch (e) {
+      toast('error', e instanceof Error ? e.message : 'Could not record the payment.');
+    } finally {
+      setPaying(false);
     }
   }
 
@@ -234,14 +297,41 @@ export function RecurringEngineView({
                   </p>
                   <p className="mt-0.5 text-xs text-muted">
                     {item.category} · {CADENCE_LABELS[item.cadence]} ·{' '}
-                    {item.nextDate < today ? (
+                    {kind === 'recurring' && statusById.get(item.id)?.state === 'overdue' ? (
+                      <span className="font-medium text-danger">
+                        Overdue — expected {fmtDate(item.nextDate)}
+                      </span>
+                    ) : item.nextDate < today ? (
                       <span className="font-medium text-caution">Next date passed — update it</span>
                     ) : (
                       `Next ${fmtDate(item.nextDate)}`
                     )}
                     {item.account ? ` · ${item.account}` : ''}
                   </p>
+                  {(() => {
+                    const status = statusById.get(item.id);
+                    if (kind !== 'recurring' || !item.active || !status) return null;
+                    if (status.state === 'paid') {
+                      return (
+                        <p className="mt-1 flex items-center gap-1 text-xs font-medium text-positive">
+                          <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+                          Paid {fmtDate(status.date)} this period
+                        </p>
+                      );
+                    }
+                    return null;
+                  })()}
                 </div>
+                {kind === 'recurring' && item.active && statusById.get(item.id)?.state !== 'paid' && (
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    onClick={() => setPayItem(item)}
+                    disabled={anyBusy}
+                  >
+                    Mark as paid
+                  </Button>
+                )}
                 <p className="text-sm font-semibold tabular-nums">{fmtCurrency(item.amount)}</p>
                 <Toggle
                   checked={item.active}
@@ -281,6 +371,18 @@ export function RecurringEngineView({
           initial={modal === 'add' ? undefined : modal}
           onClose={() => setModal(null)}
           onSave={handleSaveItem}
+        />
+      )}
+
+      {payItem && (
+        <RecurringPayModal
+          item={payItem}
+          categories={categories}
+          accounts={accounts}
+          onClose={() => {
+            if (!paying) setPayItem(null);
+          }}
+          onPaid={(input) => handleMarkPaid(payItem, input)}
         />
       )}
 

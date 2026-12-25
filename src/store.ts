@@ -194,6 +194,9 @@ interface AppStore {
   setPeriod(p: Period): Promise<void>;
   /** Partial update; server merges only the provided groups. Throws ApiError for inline handling. */
   updatePreferences(update: PreferencesUpdate): Promise<void>;
+  /** Rename a category/account everywhere — history included. Throws ApiError
+   *  for inline handling (e.g. collision with an existing name). */
+  renameLabel(type: 'category' | 'account', from: string, to: string): Promise<void>;
   /** Switch the whole app between PKR display and display-only USD. */
   setUsdView(enabled: boolean): void;
   toggleUsdView(): void;
@@ -380,6 +383,25 @@ export const useStore = create<AppStore>((set, get) => ({
   async updatePreferences(update) {
     const res = await api.putPreferences(update);
     set({ settings: applySettings(res.settings), tags: res.tags, rules: res.rules });
+  },
+
+  async renameLabel(type, from, to) {
+    const res = await api.renameLabel(type, from, to);
+    // The server already rewrote every transaction row; mirror it locally so
+    // the lists, filters and rows update before the next refreshQuiet lands.
+    set((st) => ({
+      settings: applySettings(res.settings),
+      tags: res.tags,
+      rules: res.rules,
+      transactions: st.transactions.map((t) =>
+        (type === 'category' ? t.category : t.account) === from
+          ? type === 'category'
+            ? { ...t, category: to }
+            : { ...t, account: to }
+          : t,
+      ),
+    }));
+    void get().refreshQuiet();
   },
 
   setUsdView(enabled) {

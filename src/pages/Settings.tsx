@@ -2,7 +2,7 @@
 // categories/tags/accounts, automatic detection controls, Drive sync status,
 // and the danger zone.
 import { AlertTriangle, Coins, ExternalLink, FolderSync, Mail, MessageCircle, Radar, RotateCcw, Sparkles, Wallet, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fmtBaseCurrency, fmtCurrency, getBaseCurrency } from '../../shared/format';
 import { savingsTotals } from '../../shared/savings';
 import type { StatementPack } from '../../shared/packs/spec';
@@ -55,12 +55,30 @@ const SYNC_TONE = { complete: 'positive', partial: 'caution', error: 'danger' } 
 export default function Settings() {
   const settings = useStore((s) => s.settings);
   const tags = useStore((s) => s.tags);
+  const transactions = useStore((s) => s.transactions);
   const updatePreferences = useStore((s) => s.updatePreferences);
+  const renameLabel = useStore((s) => s.renameLabel);
   const previewBriefing = useStore((s) => s.previewBriefing);
   const sendBriefing = useStore((s) => s.sendBriefing);
   const wipeAll = useStore((s) => s.wipeAll);
   const toast = useStore((s) => s.toast);
   const drive = useDriveSync();
+  // Usage counts power the "· N" badges on category/account chips (and their
+  // most-used-first sort): a count of 0 reads as "safe to remove".
+  const usageByCategory = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of transactions) {
+      counts.set(t.category, (counts.get(t.category) ?? 0) + 1);
+    }
+    return (name: string) => counts.get(name) ?? 0;
+  }, [transactions]);
+  const usageByAccount = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of transactions) {
+      counts.set(t.account, (counts.get(t.account) ?? 0) + 1);
+    }
+    return (name: string) => counts.get(name) ?? 0;
+  }, [transactions]);
   // Single source for BOTH the error count and the error list: DriveSyncStatus.folder
   // is a DriveSyncMeta and already carries `lastErrors` (message strings), so
   // both numbers come from this one /api/drive-sync fetch instead of pairing
@@ -228,6 +246,7 @@ export default function Settings() {
             title="Categories"
             itemLabel="category"
             items={settings.categories}
+            usage={usageByCategory}
             blockRemove={(name) =>
               settings.categories.length <= 1
                 ? `Keep at least one category — "${name}" can't be the last one removed.`
@@ -242,6 +261,10 @@ export default function Settings() {
             onRemove={async (name) => {
               const current = useStore.getState().settings.categories;
               await updatePreferences({ categories: current.filter((c) => c !== name) });
+            }}
+            onRename={async (from, to) => {
+              await renameLabel('category', from, to);
+              toast('success', `Renamed "${from}" to "${to}" everywhere.`);
             }}
           />
           <ManagedListSection
@@ -261,6 +284,7 @@ export default function Settings() {
             title="Accounts"
             itemLabel="account"
             items={settings.accounts}
+            usage={usageByAccount}
             blockRemove={(name) =>
               settings.accounts.length <= 1
                 ? `Keep at least one account — "${name}" can't be the last one removed.`
@@ -273,6 +297,10 @@ export default function Settings() {
             onRemove={async (name) => {
               const current = useStore.getState().settings.accounts;
               await updatePreferences({ accounts: current.filter((a) => a !== name) });
+            }}
+            onRename={async (from, to) => {
+              await renameLabel('account', from, to);
+              toast('success', `Renamed "${from}" to "${to}" everywhere.`);
             }}
           />
         </div>

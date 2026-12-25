@@ -7,16 +7,20 @@ import {
   Paperclip,
   PiggyBank,
   Plus,
+  Repeat,
   Search,
   SearchX,
   Trash2,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
-import { fmtCurrency, fmtDate, fmtSigned, inPeriod } from '../../shared/format';
+import { fmtCurrency, fmtDate, fmtSigned, inPeriod, todayISO } from '../../shared/format';
+import { normalizeMerchant } from '../../shared/detection';
+import { nextDateFromLastPaid } from '../../shared/recurring';
 import { savingsLinkByTransaction } from '../../shared/savings';
-import type { Transaction } from '../../shared/types';
+import type { RecurringItem, Transaction } from '../../shared/types';
 import { PeriodSelector } from '../components/flows/PeriodSelector';
 import { TagEditModal } from '../components/flows/TagEditModal';
+import { RecurringItemModal } from '../components/manage/RecurringItemModal';
 import { Button, Card, EmptyState, Input, Modal, Select, TagPill } from '../components/ui';
 import { useStore } from '../store';
 
@@ -39,6 +43,31 @@ export default function Transactions() {
   const [tagEditTx, setTagEditTx] = useState<Transaction | null>(null);
   const [deleteTx, setDeleteTx] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [markRecurringTx, setMarkRecurringTx] = useState<Transaction | null>(null);
+
+  /**
+   * "Mark as recurring" on an existing expense: opens the item form pre-filled
+   * from that payment. The next due date is the next occurrence of the
+   * payment's own date, never a date already in the past.
+   */
+  function requestMarkRecurring(tx: Transaction) {
+    const fresh = useStore.getState().settings.recurring;
+    if (fresh.some((r) => normalizeMerchant(r.name) === normalizeMerchant(tx.merchant))) {
+      toast('error', `“${tx.merchant}” is already in Recurring payments.`);
+      return;
+    }
+    setMarkRecurringTx(tx);
+  }
+
+  async function handleMarkRecurring(item: RecurringItem) {
+    const fresh = useStore.getState().settings.recurring;
+    if (fresh.some((r) => r.id !== item.id && normalizeMerchant(r.name) === normalizeMerchant(item.name))) {
+      toast('error', `“${item.name}” is already in Recurring payments.`);
+      return;
+    }
+    await useStore.getState().updatePreferences({ recurring: [...fresh, item] });
+    toast('success', `“${item.name}” added to Recurring — next ${fmtDate(item.nextDate)}.`);
+  }
 
   const period = settings.selectedPeriod;
   // One stable "now" per render pass, unified with how Dashboard computes its date math.
@@ -223,6 +252,7 @@ export default function Transactions() {
                     onRemoveTag={handleRemoveTag}
                     onAddTag={() => setTagEditTx(t)}
                     onDelete={() => setDeleteTx(t)}
+                    onMarkRecurring={t.type === 'expense' ? () => requestMarkRecurring(t) : undefined}
                   />
                 ))}
               </tbody>
@@ -240,6 +270,7 @@ export default function Transactions() {
                 onRemoveTag={handleRemoveTag}
                 onAddTag={() => setTagEditTx(t)}
                 onDelete={() => setDeleteTx(t)}
+                onMarkRecurring={t.type === 'expense' ? () => requestMarkRecurring(t) : undefined}
               />
             ))}
           </div>
@@ -247,6 +278,24 @@ export default function Transactions() {
       )}
 
       {tagEditTx && <TagEditModal transaction={tagEditTx} onClose={() => setTagEditTx(null)} />}
+
+      {markRecurringTx && (
+        <RecurringItemModal
+          nameLabel="Recurring payment"
+          categories={settings.categories}
+          accounts={settings.accounts}
+          preset={{
+            name: markRecurringTx.merchant,
+            category: markRecurringTx.category,
+            amount: markRecurringTx.amount,
+            account: markRecurringTx.account,
+            cadence: 'monthly',
+            nextDate: nextDateFromLastPaid(markRecurringTx.date, 'monthly', todayISO()),
+          }}
+          onClose={() => setMarkRecurringTx(null)}
+          onSave={handleMarkRecurring}
+        />
+      )}
 
       {deleteTx && (
         <Modal
@@ -379,6 +428,8 @@ interface RowProps {
   onRemoveTag: (tx: Transaction, tag: string) => void;
   onAddTag: () => void;
   onDelete: () => void;
+  /** Expenses only: collect this payment into the Recurring tab. */
+  onMarkRecurring?: () => void;
 }
 
 function SavingsLinkBadge({ potName }: { potName: string }) {
@@ -401,6 +452,7 @@ function TransactionRow({
   onRemoveTag,
   onAddTag,
   onDelete,
+  onMarkRecurring,
 }: RowProps) {
   return (
     <tr>
@@ -441,14 +493,27 @@ function TransactionRow({
         {fmtSigned(tx.amount, tx.type)}
       </td>
       <td className="px-2 py-2.5 text-right">
-        <button
-          type="button"
-          aria-label={`Delete ${tx.merchant}`}
-          onClick={onDelete}
-          className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-danger-soft hover:text-danger"
-        >
-          <Trash2 className="size-4" aria-hidden />
-        </button>
+        <div className="flex items-center justify-end gap-1">
+          {onMarkRecurring && (
+            <button
+              type="button"
+              aria-label={`Mark ${tx.merchant} as recurring`}
+              title="Mark as recurring — collect in the Recurring tab"
+              onClick={onMarkRecurring}
+              className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-accent-soft hover:text-accent"
+            >
+              <Repeat className="size-4" aria-hidden />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={`Delete ${tx.merchant}`}
+            onClick={onDelete}
+            className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-danger-soft hover:text-danger"
+          >
+            <Trash2 className="size-4" aria-hidden />
+          </button>
+        </div>
       </td>
     </tr>
   );
@@ -462,6 +527,7 @@ function TransactionCard({
   onRemoveTag,
   onAddTag,
   onDelete,
+  onMarkRecurring,
 }: RowProps) {
   return (
     <div className="rounded-card border border-border bg-surface p-4">
@@ -497,14 +563,27 @@ function TransactionCard({
             <Plus className="size-4" aria-hidden />
           </button>
         </div>
-        <button
-          type="button"
-          aria-label={`Delete ${tx.merchant}`}
-          onClick={onDelete}
-          className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-danger-soft hover:text-danger"
-        >
-          <Trash2 className="size-4" aria-hidden />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {onMarkRecurring && (
+            <button
+              type="button"
+              aria-label={`Mark ${tx.merchant} as recurring`}
+              title="Mark as recurring — collect in the Recurring tab"
+              onClick={onMarkRecurring}
+              className="flex size-9 items-center justify-center rounded-lg text-muted hover:bg-accent-soft hover:text-accent"
+            >
+              <Repeat className="size-4" aria-hidden />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={`Delete ${tx.merchant}`}
+            onClick={onDelete}
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-danger-soft hover:text-danger"
+          >
+            <Trash2 className="size-4" aria-hidden />
+          </button>
+        </div>
       </div>
     </div>
   );

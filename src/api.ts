@@ -107,6 +107,15 @@ export const api = {
       body: JSON.stringify(update),
     }),
 
+  /** Rename a category/account everywhere — history included (server-side
+   *  rewrite of transactions, budgets, rules and recurring/subscriptions). */
+  renameLabel: (type: 'category' | 'account', from: string, to: string) =>
+    request<PreferencesResult>('/api/rename', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ type, from, to }),
+    }),
+
   /** Display-only USD/PKR rate (proxied by the worker). */
   getExchangeRate: () => request<ExchangeRateResult>('/api/exchange-rate'),
 

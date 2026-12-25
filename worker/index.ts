@@ -34,6 +34,7 @@ import {
   runExtraction,
 } from './extractions';
 import { applyPreferences } from './preferences';
+import { renameLabel } from './rename';
 import {
   answerMerchantQuestion,
   dismissMerchantQuestion,
@@ -346,6 +347,11 @@ app.put('/api/preferences', async (c) => {
   const result = await applyPreferences(c.env.DB, await readJson(c));
   return c.json(result);
 });
+
+// Rename a category/account everywhere — history included (see worker/rename.ts).
+app.post('/api/rename', async (c) =>
+  c.json(await renameLabel(c.env.DB, await readJson(c))),
+);
 
 // ---------------------------------------------------------------------------
 // Display-only exchange rate (PKR / USD header switch). Reads one public feed;

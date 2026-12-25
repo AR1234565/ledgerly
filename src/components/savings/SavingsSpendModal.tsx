@@ -6,6 +6,8 @@ import { useState } from 'react';
 import { fmtCurrency, getBaseCurrency, todayISO } from '../../../shared/format';
 import { potBalance } from '../../../shared/savings';
 import type { SavingsMovement, SavingsPot, SavingsSpendInput } from '../../../shared/types';
+import { useStore } from '../../store';
+import { CreatableSelect, isCreateSentinel } from '../manage/CreatableSelect';
 import { Button, Field, InlineError, Input, Modal, Select } from '../ui';
 
 const TEXTAREA_CLASS =
@@ -65,8 +67,12 @@ export function SavingsSpendModal({
       );
     }
     if (!date) return setError('Choose a date.');
-    if (categories.length === 0 || !category) return setError('Add a category in Settings first.');
-    if (accounts.length === 0 || !account) return setError('Add an account in Settings first.');
+    if (isCreateSentinel(category) || !category) {
+      return setError('Choose a category — or create one with ＋ New category….');
+    }
+    if (isCreateSentinel(account) || !account) {
+      return setError('Choose an account — or create one with ＋ New account….');
+    }
     if (isPermanent && !confirmedPermanent) {
       return setError('Confirm that you understand this will reduce your Permanent savings.');
     }
@@ -185,30 +191,30 @@ export function SavingsSpendModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Category">
-            {categories.length === 0 ? (
-              <p className="text-xs text-muted">Add a category in Settings first.</p>
-            ) : (
-              <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-                {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </Select>
-            )}
+            <CreatableSelect
+              ariaLabel="Category"
+              value={category}
+              onChange={setCategory}
+              options={categories}
+              createLabel="＋ New category…"
+              onCreate={async (name) => {
+                const fresh = useStore.getState().settings.categories;
+                await useStore.getState().updatePreferences({ categories: [...fresh, name] });
+              }}
+            />
           </Field>
           <Field label="Account">
-            {accounts.length === 0 ? (
-              <p className="text-xs text-muted">Add an account in Settings first.</p>
-            ) : (
-              <Select value={account} onChange={(e) => setAccount(e.target.value)}>
-                {accounts.map((a) => (
-                  <option key={a} value={a}>
-                    {a}
-                  </option>
-                ))}
-              </Select>
-            )}
+            <CreatableSelect
+              ariaLabel="Account"
+              value={account}
+              onChange={setAccount}
+              options={accounts}
+              createLabel="＋ New account…"
+              onCreate={async (name) => {
+                const fresh = useStore.getState().settings.accounts;
+                await useStore.getState().updatePreferences({ accounts: [...fresh, name] });
+              }}
+            />
           </Field>
         </div>
 
