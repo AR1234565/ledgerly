@@ -15,6 +15,7 @@ import { computeBriefing, runScheduledBriefing, sendBriefingNow } from './briefi
 import { deleteDocument, downloadDocument, uploadDocuments } from './documents';
 import { readDriveStatus, runDriveSync } from './drive';
 import { ingestRawEmail, MAX_INBOUND_EMAIL_BYTES } from './email/ingest';
+import { fetchUsdPkrRate } from './exchange';
 import { confirmInboxEmail, dismissInboxEmail, readInboxEmails } from './email/inbox';
 import {
   handleMcpMessage,
@@ -282,6 +283,13 @@ app.put('/api/preferences', async (c) => {
   const result = await applyPreferences(c.env.DB, await readJson(c));
   return c.json(result);
 });
+
+// ---------------------------------------------------------------------------
+// Display-only exchange rate (PKR / USD header switch). Reads one public feed;
+// never sends ledger data.
+// ---------------------------------------------------------------------------
+
+app.get('/api/exchange-rate', async (c) => c.json(await fetchUsdPkrRate()));
 
 // ---------------------------------------------------------------------------
 // Rule suggestions (VISION.md phase-2 item 1). Suggestions are computed, never

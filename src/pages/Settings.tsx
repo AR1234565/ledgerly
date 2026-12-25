@@ -3,11 +3,12 @@
 // and the danger zone.
 import { AlertTriangle, Coins, ExternalLink, FolderSync, Mail, MessageCircle, Radar, RotateCcw, Sparkles, Wallet, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { fmtCurrency } from '../../shared/format';
+import { fmtBaseCurrency, fmtCurrency, getBaseCurrency } from '../../shared/format';
 import type { StatementPack } from '../../shared/packs/spec';
 import type { AiProvider, BriefingCadence } from '../../shared/types';
 import type { BriefingPreview } from '../api';
 import { CurrencySelect } from '../components/CurrencySelect';
+import { ExchangeRateSection } from '../components/settings/ExchangeRateSection';
 import { ConfirmDialog } from '../components/manage/ConfirmDialog';
 import { ManagedListSection } from '../components/manage/ManagedListSection';
 import { StatusBadge } from '../components/manage/StatusBadge';
@@ -73,6 +74,8 @@ export default function Settings() {
           toast('success', 'Display currency updated.');
         }}
       />
+
+      <ExchangeRateSection />
 
       <AiSection
         provider={settings.aiProvider}
@@ -413,15 +416,16 @@ function CurrencySection({
   }
 
   return (
-    <Card title="Currency">
+    <Card title="Base currency">
       <div className="flex items-start gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
           <Coins className="size-5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-sm text-muted">
-            Sets how amounts are displayed across Ledgerly. This changes formatting only — existing
-            amounts are not converted between currencies.
+            Base currency for storing and displaying every amount. Changing this changes formatting
+            only — existing amounts are not converted. With PKR selected, use the PKR / USD switch
+            in the header to view amounts in dollars without changing your stored data.
           </p>
           <div className="mt-3 flex max-w-xs items-center gap-2">
             <CurrencySelect
@@ -1762,11 +1766,11 @@ function NetWorthSection({
 
   async function handleSave() {
     if (!Number.isFinite(previewAssets) || previewAssets < 0) {
-      setError(`Enter total assets as a number of ${fmtCurrency(0)} or more.`);
+      setError(`Enter total assets as a number of ${fmtBaseCurrency(0)} or more.`);
       return;
     }
     if (!Number.isFinite(previewLiabilities) || previewLiabilities < 0) {
-      setError(`Enter total liabilities as a number of ${fmtCurrency(0)} or more.`);
+      setError(`Enter total liabilities as a number of ${fmtBaseCurrency(0)} or more.`);
       return;
     }
     setSaving(true);
@@ -1788,12 +1792,12 @@ function NetWorthSection({
         </span>
         <p className="text-sm text-muted">
           Net worth is your total assets minus your total liabilities — it is not calculated from
-          monthly income minus expenses. Enter your own totals below.
+          monthly income minus expenses. Enter your own totals below in {getBaseCurrency()}.
         </p>
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Total assets">
+        <Field label={`Total assets (${getBaseCurrency()})`}>
           <Input
             type="number"
             inputMode="decimal"
@@ -1803,7 +1807,7 @@ function NetWorthSection({
             onChange={(e) => setAssetsDraft(e.target.value)}
           />
         </Field>
-        <Field label="Total liabilities">
+        <Field label={`Total liabilities (${getBaseCurrency()})`}>
           <Input
             type="number"
             inputMode="decimal"

@@ -4,6 +4,7 @@ import { useMemo, type ReactNode } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Coins,
   CreditCard,
   PiggyBank,
   Receipt,
@@ -43,7 +44,8 @@ export default function Dashboard() {
   );
   const income = useMemo(() => sumByType(periodTx, 'income'), [periodTx]);
   const spending = useMemo(() => sumByType(periodTx, 'expense'), [periodTx]);
-  const savingsRate = income > 0 ? ((income - spending) / income) * 100 : 0;
+  const moneyLeft = income - spending;
+  const savingsRate = income > 0 ? (moneyLeft / income) * 100 : 0;
 
   const incomeTrend = useMemo(
     () => computeTrend(transactions, period, income, 'income', now),
@@ -82,7 +84,7 @@ export default function Dashboard() {
         <PeriodSelector />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <NetWorthCard
           configured={settings.netWorthConfigured}
           assets={settings.assetsTotal}
@@ -102,6 +104,19 @@ export default function Dashboard() {
           label="Spending"
           value={fmtCurrency(spending)}
           strip={<TrendStrip trend={spendingTrend} goodWhenUp={false} />}
+        />
+        <SummaryCard
+          icon={Coins}
+          tone={moneyLeft >= 0 ? 'positive' : 'danger'}
+          label="Money left"
+          value={fmtCurrency(moneyLeft)}
+          strip={
+            <p className={`truncate text-xs ${moneyLeft >= 0 ? 'text-muted' : 'font-medium text-danger'}`}>
+              {moneyLeft >= 0
+                ? 'Income minus spending in this period'
+                : `${fmtCurrency(Math.abs(moneyLeft))} more spent than income`}
+            </p>
+          }
         />
         <SummaryCard
           icon={PiggyBank}
@@ -165,7 +180,7 @@ function SummaryCard({
   strip,
 }: {
   icon: LucideIcon;
-  tone: 'positive' | 'caution' | 'info';
+  tone: 'positive' | 'caution' | 'info' | 'danger';
   label: string;
   value: string;
   strip: ReactNode;
@@ -174,6 +189,7 @@ function SummaryCard({
     positive: 'bg-positive-soft text-positive',
     caution: 'bg-caution-soft text-caution',
     info: 'bg-info-soft text-info',
+    danger: 'bg-danger-soft text-danger',
   }[tone];
   return (
     <Card>

@@ -39,6 +39,7 @@ export function NetWorthStep({
   onBusyChange: (busy: boolean) => void;
 }) {
   const updatePreferences = useStore((s) => s.updatePreferences);
+  const base = useStore((s) => s.settings.currency);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const locked = saving || disabled;
@@ -102,7 +103,7 @@ export function NetWorthStep({
       </p>
 
       <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Total assets">
+        <Field label={`Total assets (${base})`}>
           <Input
             type="number"
             inputMode="decimal"
@@ -114,7 +115,7 @@ export function NetWorthStep({
             onChange={(e) => onAssetsDraftChange(e.target.value)}
           />
         </Field>
-        <Field label="Total liabilities">
+        <Field label={`Total liabilities (${base})`}>
           <Input
             type="number"
             inputMode="decimal"

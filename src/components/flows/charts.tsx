@@ -29,21 +29,16 @@ import {
 // algorithm, not a lookalike that could pick different values. It ships no
 // type declarations, hence the sibling recharts-scale.d.ts shim.
 import { getNiceTickValues } from 'recharts-scale';
-import { fmtCurrency, getActiveCurrency } from '../../../shared/format';
+import { fmtCompactCurrency, fmtCurrency } from '../../../shared/format';
 import { EmptyState } from '../ui';
 import type { CategorySlice, MonthPoint } from './dashboardMath';
 
 const INCOME_COLOR = '#1a9e5c'; // --color-positive
 const EXPENSE_COLOR = '#e07b16'; // --color-caution
 
-/** Compact axis tick in the active currency, e.g. "$2K" (spec §5 chart legibility). */
+/** Compact axis tick in the active display currency, e.g. "$2K" (spec §5 chart legibility). */
 function compactCurrency(v: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: getActiveCurrency(),
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  }).format(v);
+  return fmtCompactCurrency(v);
 }
 
 /**

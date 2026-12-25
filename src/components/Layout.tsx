@@ -1,39 +1,36 @@
-// Application shell (spec §5): desktop sidebar (238px) + sticky top bar (76px);
-// mobile compact top bar + horizontally scrollable bottom nav reaching all tabs.
-// OWNERSHIP: this file is frozen scaffold — global modal CONTENT lives in
-// GlobalModals.tsx (Task 2); pages must not edit this file.
-import { useState } from 'react';
+// Application shell: desktop sidebar (238px) + sticky top bar (76px);
+// mobile compact top bar + horizontally scrollable bottom nav. The nav is kept
+// focused on the household's daily workflow — Dashboard, Transactions, Budgets,
+// Cut costs, Recurring, Subscriptions and Settings. Secondary pages (Goals,
+// Documents, Rules) remain routable by URL without cluttering the nav.
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   CreditCard,
-  FileText,
   LayoutDashboard,
   PiggyBank,
   Plus,
-  RefreshCw,
   Repeat,
+  Scissors,
   Settings as SettingsIcon,
-  SlidersHorizontal,
-  Target,
   Upload,
   Wallet,
   X,
 } from 'lucide-react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { useStore } from '../store';
+import { effectiveUsdRate, useStore } from '../store';
 import { BUILD_ID, shouldOfferReload } from '../../shared/version';
 import { GlobalModals } from './GlobalModals';
 import { Button } from './ui';
+import { UsdToggle } from './UsdToggle';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
+  { to: '/budgets', label: 'Budgets', icon: PiggyBank },
+  { to: '/cut-costs', label: 'Cut costs', icon: Scissors },
   { to: '/recurring', label: 'Recurring', icon: Repeat },
   { to: '/subscriptions', label: 'Subscriptions', icon: CreditCard },
-  { to: '/budgets', label: 'Budgets', icon: PiggyBank },
-  { to: '/goals', label: 'Goals', icon: Target },
-  { to: '/documents', label: 'Documents', icon: FileText },
-  { to: '/rules', label: 'Rules', icon: SlidersHorizontal },
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ];
 
@@ -41,6 +38,37 @@ export default function Layout() {
   const { pathname } = useLocation();
   const openModal = useStore((s) => s.openModal);
   const pageTitle = NAV.find((n) => n.to === pathname)?.label ?? 'Ledgerly';
+  // Remount routed pages whenever the display currency/rate changes so every
+  // fmtCurrency call re-renders immediately when the PKR / USD switch flips.
+  const displayKey = useStore(
+    (s) => `${s.settings.currency}|${s.usdView}|${effectiveUsdRate(s.manualUsdRate, s.cachedUsdRate)}`,
+  );
+
+  // Shared household ledger: each spouse's phone writes to the same D1 data.
+  // Poll quietly and refresh on focus/visibility so one person's new entries
+  // appear for the other without a manual reload. Never refresh while a modal
+  // is open, so an in-progress form is never disturbed.
+  useEffect(() => {
+    const refreshIfIdle = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (useStore.getState().activeModal !== null) return;
+      void useStore.getState().refreshQuiet();
+    };
+    const timer = window.setInterval(refreshIfIdle, 20000);
+    window.addEventListener('focus', refreshIfIdle);
+    document.addEventListener('visibilitychange', refreshIfIdle);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshIfIdle);
+      document.removeEventListener('visibilitychange', refreshIfIdle);
+    };
+  }, []);
+
+  // Keep the display-only exchange rate reasonably fresh; refreshUsdRate
+  // no-ops while the cached rate is under 6 hours old.
+  useEffect(() => {
+    void useStore.getState().refreshUsdRate();
+  }, []);
 
   return (
     <div className="min-h-dvh">
@@ -71,7 +99,7 @@ export default function Layout() {
             </NavLink>
           ))}
         </nav>
-        <p className="px-6 pb-5 text-xs text-muted">Private · your data stays in your database</p>
+        <p className="px-6 pb-5 text-xs text-muted">Shared household · private to your database</p>
       </aside>
 
       <div className="lg:pl-[238px]">
@@ -85,15 +113,7 @@ export default function Layout() {
               <h1 className="truncate text-base font-semibold lg:text-xl">{pageTitle}</h1>
             </div>
             <div className="flex items-center gap-2">
-              <Button
-                variant="ghost"
-                onClick={() => openModal('drive-sync')}
-                className="max-lg:h-10 max-lg:w-10 max-lg:px-0"
-                aria-label="Drive sync"
-              >
-                <RefreshCw className="size-4" aria-hidden />
-                <span className="hidden lg:inline">Drive sync</span>
-              </Button>
+              <UsdToggle />
               <Button
                 variant="ghost"
                 onClick={() => openModal('import')}
@@ -117,11 +137,11 @@ export default function Layout() {
 
         {/* Page content; bottom padding clears the mobile nav */}
         <main className="mx-auto w-full max-w-[1200px] px-4 py-6 pb-28 lg:px-8 lg:pb-10">
-          <Outlet />
+          <Outlet key={displayKey} />
         </main>
       </div>
 
-      {/* Mobile bottom navigation — horizontally scrollable, reaches all 9 tabs */}
+      {/* Mobile bottom navigation — horizontally scrollable */}
       <nav
         aria-label="Main navigation"
         className="scroll-rail fixed inset-x-0 bottom-0 z-30 overflow-x-auto border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"

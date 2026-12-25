@@ -1,7 +1,7 @@
 // Add/edit form for a confirmed RecurringItem or Subscription (spec §10/§11).
 // Same shape backs both — the page passes labels so copy reads naturally.
 import { useState } from 'react';
-import { fmtCurrency, todayISO } from '../../../shared/format';
+import { fmtBaseCurrency, getBaseCurrency, todayISO } from '../../../shared/format';
 import type { Cadence, RecurringItem } from '../../../shared/types';
 import { Button, Field, InlineError, Input, Modal, Select } from '../ui';
 import { Toggle } from './Toggle';
@@ -51,7 +51,7 @@ export function RecurringItemModal({
       return;
     }
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setError(`Enter an amount greater than ${fmtCurrency(0)}.`);
+      setError(`Enter an amount greater than ${fmtBaseCurrency(0)}.`);
       return;
     }
     if (!nextDate) {
@@ -108,7 +108,7 @@ export function RecurringItemModal({
           </Select>
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Amount">
+          <Field label={`Amount (${getBaseCurrency()})`}>
             <Input
               type="number"
               inputMode="decimal"

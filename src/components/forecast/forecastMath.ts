@@ -6,7 +6,7 @@
 // Forecast object (shared/forecast.ts) — no invented numbers.
 import { getNiceTickValues } from 'recharts-scale';
 import type { Forecast, ForecastOccurrence, ForecastPoint } from '../../../shared/forecast';
-import { fmtCurrency, fmtSigned, getActiveCurrency } from '../../../shared/format';
+import { fmtCompactCurrency, fmtCurrency, fmtSigned } from '../../../shared/format';
 
 // ---------------------------------------------------------------------------
 // Stat tiles
@@ -108,14 +108,9 @@ export function groupOccurrencesByDate(occurrences: ForecastOccurrence[]): Occur
 // file boundary; the math is kept byte-for-byte in step with it.
 // ---------------------------------------------------------------------------
 
-/** Compact axis tick in the active currency, e.g. "$2K" (spec §5 chart legibility). */
+/** Compact axis tick in the active display currency, e.g. "$2K" (spec §5 chart legibility). */
 export function compactCurrency(v: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: getActiveCurrency(),
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  }).format(v);
+  return fmtCompactCurrency(v);
 }
 
 /**

@@ -11,6 +11,7 @@ export const CURRENCIES: Currency[] = [
   { code: 'EUR', name: 'Euro' },
   { code: 'GBP', name: 'British Pound' },
   { code: 'INR', name: 'Indian Rupee' },
+  { code: 'PKR', name: 'Pakistani Rupee' },
   { code: 'CAD', name: 'Canadian Dollar' },
   { code: 'AUD', name: 'Australian Dollar' },
   { code: 'JPY', name: 'Japanese Yen' },

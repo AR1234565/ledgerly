@@ -207,6 +207,8 @@ export const STARTER_CATEGORIES = [
   'Health',
   'Entertainment',
   'Income',
+  'Salary',
+  'Client payments',
   'Needs review',
   'Other',
 ];
@@ -233,7 +235,7 @@ export function defaultSettings(): Settings {
     drive: {},
     driveResetAt: null,
     freshStart: false,
-    currency: 'USD',
+    currency: 'PKR',
     onboarded: false,
     aiProvider: 'off',
     aiModel: null,

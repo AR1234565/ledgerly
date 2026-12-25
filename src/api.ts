@@ -33,6 +33,16 @@ export interface BriefingPreview {
   text: string;
 }
 
+/** Display-only USD/PKR rate returned by GET /api/exchange-rate. */
+export interface ExchangeRateResult {
+  base: 'USD';
+  quote: 'PKR';
+  rate: number;
+  updatedAt: string | null;
+  fetchedAt: string;
+  source: 'open.er-api.com';
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -85,6 +95,9 @@ export const api = {
       headers: JSON_HEADERS,
       body: JSON.stringify(update),
     }),
+
+  /** Display-only USD/PKR rate (proxied by the worker). */
+  getExchangeRate: () => request<ExchangeRateResult>('/api/exchange-rate'),
 
   uploadDocuments: (files: File[]) => {
     const fd = new FormData();

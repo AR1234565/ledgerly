@@ -1,6 +1,6 @@
 // Add/edit form for a Goal (spec §13).
 import { useState } from 'react';
-import { fmtCurrency } from '../../../shared/format';
+import { fmtBaseCurrency, getBaseCurrency } from '../../../shared/format';
 import type { Goal } from '../../../shared/types';
 import { Button, Field, InlineError, Input, Modal } from '../ui';
 
@@ -33,11 +33,11 @@ export function GoalFormModal({
       return;
     }
     if (!Number.isFinite(parsedTarget) || parsedTarget <= 0) {
-      setError(`Enter a target amount greater than ${fmtCurrency(0)}.`);
+      setError(`Enter a target amount greater than ${fmtBaseCurrency(0)}.`);
       return;
     }
     if (!Number.isFinite(parsedCurrent) || parsedCurrent < 0) {
-      setError(`Enter a current amount of ${fmtCurrency(0)} or more.`);
+      setError(`Enter a current amount of ${fmtBaseCurrency(0)} or more.`);
       return;
     }
     setSaving(true);
@@ -79,7 +79,7 @@ export function GoalFormModal({
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Emergency fund" />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Target amount">
+          <Field label={`Target amount (${getBaseCurrency()})`}>
             <Input
               type="number"
               inputMode="decimal"
@@ -90,7 +90,7 @@ export function GoalFormModal({
               placeholder="0.00"
             />
           </Field>
-          <Field label="Current amount">
+          <Field label={`Current amount (${getBaseCurrency()})`}>
             <Input
               type="number"
               inputMode="decimal"

@@ -55,7 +55,9 @@ export function CurrencyStep({
         Choose your currency
       </h1>
       <p className="mt-2 text-sm text-muted">
-        Ledgerly uses this to format every amount it shows. You can change it later in Settings.
+        PKR is the default: every amount is stored and entered in this base currency. With PKR
+        selected you can switch the header between PKR and USD at any time — USD is display-only and
+        never changes your saved data. You can change this later in Settings.
       </p>
       <div className="mt-5">
         <Field label="Display currency">

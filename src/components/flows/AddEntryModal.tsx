@@ -2,7 +2,7 @@
 // date defaults to today but stays editable. Validates before saving, then
 // persists the transaction (and the receipt file, if any) through the store.
 import { useState } from 'react';
-import { todayISO } from '../../../shared/format';
+import { getBaseCurrency, todayISO } from '../../../shared/format';
 import { MAX_FILE_BYTES, type TxType } from '../../../shared/types';
 import { useStore } from '../../store';
 import { Button, Field, InlineError, Input, Modal, Select, SegmentedControl, TagPill } from '../ui';
@@ -14,6 +14,8 @@ const TYPE_OPTIONS: { value: TxType; label: string }[] = [
 
 export function AddEntryModal({ onClose }: { onClose: () => void }) {
   const settings = useStore((s) => s.settings);
+  const usdView = useStore((s) => s.usdView);
+  const base = getBaseCurrency();
   const allTags = useStore((s) => s.tags);
   const addTransactions = useStore((s) => s.addTransactions);
   const uploadDocuments = useStore((s) => s.uploadDocuments);
@@ -121,7 +123,10 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
         <SegmentedControl ariaLabel="Entry type" options={TYPE_OPTIONS} value={type} onChange={setType} />
 
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Amount">
+          <Field
+            label={`Amount (${base})`}
+            hint={usdView ? `Enter in ${base} — USD view only changes how amounts are displayed.` : `Entered and saved in ${base}.`}
+          >
             <Input
               type="number"
               inputMode="decimal"
@@ -141,7 +146,7 @@ export function AddEntryModal({ onClose }: { onClose: () => void }) {
           <Input
             value={merchant}
             onChange={(e) => setMerchant(e.target.value)}
-            placeholder={type === 'income' ? 'e.g. Paycheck' : 'e.g. Coffee shop'}
+            placeholder={type === 'income' ? 'e.g. Salary — Anwar, or Client payment' : 'e.g. Coffee shop'}
           />
         </Field>
 

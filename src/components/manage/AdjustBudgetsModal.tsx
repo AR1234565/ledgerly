@@ -13,7 +13,7 @@
 // serialized and never actually overlap.
 import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { fmtCurrency } from '../../../shared/format';
+import { fmtBaseCurrency, getBaseCurrency } from '../../../shared/format';
 import type { Budget } from '../../../shared/types';
 import { useStore } from '../../store';
 import { Button, InlineError, Input, Modal } from '../ui';
@@ -53,7 +53,7 @@ export function AdjustBudgetsModal({
     const raw = drafts[budget.id];
     const parsed = Number(raw);
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      setError(`Enter a monthly limit greater than ${fmtCurrency(0)}.`);
+      setError(`Enter a monthly limit greater than ${fmtBaseCurrency(0)}.`);
       setDrafts((d) => ({ ...d, [budget.id]: String(budget.limit) }));
       return;
     }
@@ -89,6 +89,9 @@ export function AdjustBudgetsModal({
       }
     >
       <div className="space-y-3">
+        <p className="text-xs text-muted">
+          Limits are monthly and entered in {getBaseCurrency()}.
+        </p>
         {budgets.length === 0 ? (
           <p className="text-sm text-muted">No budgets yet.</p>
         ) : (
@@ -101,7 +104,7 @@ export function AdjustBudgetsModal({
                   inputMode="decimal"
                   min="0"
                   step="0.01"
-                  aria-label={`${budget.category} monthly limit`}
+                  aria-label={`${budget.category} monthly limit (${getBaseCurrency()})`}
                   className="w-28"
                   value={drafts[budget.id] ?? ''}
                   disabled={anyBusy}

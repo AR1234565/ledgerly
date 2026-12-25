@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { api, type BriefingPreview } from './api';
-import { setActiveCurrency } from '../shared/format';
+import {
+  DEFAULT_USD_PKR_RATE,
+  getBaseCurrency,
+  setActiveCurrency,
+  setUsdRate as applyUsdRate,
+  setUsdView as applyUsdDisplay,
+} from '../shared/format';
 import {
   defaultSettings,
   type BatchInsertResult,
@@ -31,6 +37,87 @@ export interface Toast {
   id: number;
   kind: 'success' | 'error';
   message: string;
+}
+
+// ---------------------------------------------------------------------------
+// Display-only USD view. Everything is stored in PKR (settings.currency); the
+// PKR / USD header switch only changes how amounts are formatted. The mode,
+// last live rate and optional manual override are per-browser preferences, so
+// they live in localStorage rather than the shared D1 ledger.
+// ---------------------------------------------------------------------------
+
+const USD_STORAGE_KEY = 'ledgerly.usd-display.v1';
+export const USD_RATE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+interface StoredUsdPrefs {
+  view: boolean;
+  manualRate: number | null;
+  cachedRate: number | null;
+  cachedAt: string | null;
+}
+
+function storedRate(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function loadStoredUsd(): StoredUsdPrefs {
+  const empty: StoredUsdPrefs = { view: false, manualRate: null, cachedRate: null, cachedAt: null };
+  if (typeof localStorage === 'undefined') return empty;
+  try {
+    const raw = localStorage.getItem(USD_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<StoredUsdPrefs> | null;
+    if (!parsed || typeof parsed !== 'object') return empty;
+    return {
+      view: parsed.view === true,
+      manualRate: storedRate(parsed.manualRate),
+      cachedRate: storedRate(parsed.cachedRate),
+      cachedAt: typeof parsed.cachedAt === 'string' ? parsed.cachedAt : null,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function saveStoredUsd(prefs: StoredUsdPrefs): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(USD_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    /* storage full/blocked — the in-memory preference still works */
+  }
+}
+
+const initialUsd = loadStoredUsd();
+
+/** Effective PKR-per-USD rate: manual override → live/cached → built-in fallback. */
+export function effectiveUsdRate(
+  manualRate: number | null,
+  cachedRate: number | null,
+): number {
+  return manualRate ?? cachedRate ?? DEFAULT_USD_PKR_RATE;
+}
+
+export type UsdRateSource = 'manual' | 'live' | 'fallback';
+
+const initialUsdRate = effectiveUsdRate(initialUsd.manualRate, initialUsd.cachedRate);
+applyUsdRate(initialUsdRate);
+applyUsdDisplay(initialUsd.view, initialUsdRate);
+
+/** Persist the per-browser USD display preferences and keep format helpers in sync. */
+function syncUsdDisplay(
+  fields: Pick<AppStore, 'usdView' | 'manualUsdRate' | 'cachedUsdRate'>,
+  cachedAt: string | null,
+): void {
+  const rate = effectiveUsdRate(fields.manualUsdRate, fields.cachedUsdRate);
+  applyUsdRate(rate);
+  applyUsdDisplay(fields.usdView, rate);
+  saveStoredUsd({
+    view: fields.usdView,
+    manualRate: fields.manualUsdRate,
+    cachedRate: fields.cachedUsdRate,
+    cachedAt,
+  });
 }
 
 /** Every settings payload flows through here so display formatting follows settings.currency. */
@@ -67,6 +154,16 @@ interface AppStore {
    * rollback to this tab's own build honestly clears any banner. */
   serverBuildId: string | null;
 
+  /** Display-only USD switch (base currency stays PKR; stored amounts untouched). */
+  usdView: boolean;
+  /** User-entered PKR-per-USD override, or null when using the live rate. */
+  manualUsdRate: number | null;
+  /** Last live/cached PKR-per-USD rate, or null before the first successful fetch. */
+  cachedUsdRate: number | null;
+  /** When cachedUsdRate was fetched (ISO timestamp), or null. */
+  usdRateUpdatedAt: string | null;
+  usdRateRefreshing: boolean;
+
   load(): Promise<void>;
   toast(kind: Toast['kind'], message: string): void;
   dismissToast(id: number): void;
@@ -77,6 +174,13 @@ interface AppStore {
   setPeriod(p: Period): Promise<void>;
   /** Partial update; server merges only the provided groups. Throws ApiError for inline handling. */
   updatePreferences(update: PreferencesUpdate): Promise<void>;
+  /** Switch the whole app between PKR display and display-only USD. */
+  setUsdView(enabled: boolean): void;
+  toggleUsdView(): void;
+  /** Fetch the live rate (skipped when fresh unless `force`). Returns success. */
+  refreshUsdRate(force?: boolean): Promise<boolean>;
+  /** Save or clear (null) the manual PKR-per-USD override. */
+  setManualUsdRate(rate: number | null): Promise<void>;
   addTransactions(inputs: TxInput[]): Promise<BatchInsertResult>;
   patchTransaction(id: string, patch: PatchTxInput): Promise<void>;
   deleteTransaction(id: string): Promise<void>;
@@ -177,6 +281,11 @@ export const useStore = create<AppStore>((set, get) => ({
   activeModal: null,
   toasts: [],
   serverBuildId: null,
+  usdView: initialUsd.view,
+  manualUsdRate: initialUsd.manualRate,
+  cachedUsdRate: initialUsd.cachedRate,
+  usdRateUpdatedAt: initialUsd.cachedAt,
+  usdRateRefreshing: false,
 
   async load() {
     set({ loadError: null });
@@ -235,6 +344,71 @@ export const useStore = create<AppStore>((set, get) => ({
   async updatePreferences(update) {
     const res = await api.putPreferences(update);
     set({ settings: applySettings(res.settings), tags: res.tags, rules: res.rules });
+  },
+
+  setUsdView(enabled) {
+    if (enabled && getBaseCurrency() !== 'PKR') {
+      get().toast('error', 'USD view is available when the base currency is PKR.');
+      return;
+    }
+    const st = get();
+    const next = {
+      usdView: enabled,
+      manualUsdRate: st.manualUsdRate,
+      cachedUsdRate: st.cachedUsdRate,
+    };
+    syncUsdDisplay(next, st.usdRateUpdatedAt);
+    set({ usdView: enabled });
+    if (enabled) void get().refreshUsdRate();
+  },
+
+  toggleUsdView() {
+    get().setUsdView(!get().usdView);
+  },
+
+  async refreshUsdRate(force = false) {
+    const st = get();
+    if (st.usdRateRefreshing) return false;
+    const updatedAtMs = st.usdRateUpdatedAt ? Date.parse(st.usdRateUpdatedAt) : NaN;
+    const fresh =
+      st.cachedUsdRate !== null &&
+      Number.isFinite(updatedAtMs) &&
+      Date.now() - updatedAtMs < USD_RATE_MAX_AGE_MS;
+    if (!force && fresh) return true;
+
+    set({ usdRateRefreshing: true });
+    try {
+      const res = await api.getExchangeRate();
+      if (!Number.isFinite(res.rate) || res.rate <= 0) throw new Error('Invalid exchange rate');
+      const cur = get();
+      const next = {
+        usdView: cur.usdView,
+        manualUsdRate: cur.manualUsdRate,
+        cachedUsdRate: res.rate,
+      };
+      syncUsdDisplay(next, res.fetchedAt);
+      set({ cachedUsdRate: res.rate, usdRateUpdatedAt: res.fetchedAt, usdRateRefreshing: false });
+      return true;
+    } catch {
+      set({ usdRateRefreshing: false });
+      return false;
+    }
+  },
+
+  async setManualUsdRate(rate) {
+    if (rate !== null && (!Number.isFinite(rate) || rate <= 0)) {
+      throw new Error('Enter a USD/PKR rate greater than 0.');
+    }
+    const st = get();
+    const next = {
+      usdView: st.usdView,
+      manualUsdRate: rate,
+      cachedUsdRate: st.cachedUsdRate,
+    };
+    syncUsdDisplay(next, st.usdRateUpdatedAt);
+    set({ manualUsdRate: rate });
+    // Clearing the override should immediately re-fetch a live rate.
+    if (rate === null) await get().refreshUsdRate(true);
   },
 
   async addTransactions(inputs) {

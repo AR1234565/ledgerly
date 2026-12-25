@@ -5,6 +5,7 @@ import OnboardingWizard from './components/onboarding/OnboardingWizard';
 import { Button, Spinner } from './components/ui';
 import { useStore } from './store';
 import Budgets from './pages/Budgets';
+import CutCosts from './pages/CutCosts';
 import Dashboard from './pages/Dashboard';
 import Documents from './pages/Documents';
 import Goals from './pages/Goals';
@@ -60,6 +61,7 @@ export default function App() {
         <Route path="recurring" element={<Recurring />} />
         <Route path="subscriptions" element={<Subscriptions />} />
         <Route path="budgets" element={<Budgets />} />
+        <Route path="cut-costs" element={<CutCosts />} />
         <Route path="goals" element={<Goals />} />
         <Route path="documents" element={<Documents />} />
         <Route path="rules" element={<Rules />} />

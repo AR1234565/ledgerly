@@ -4,7 +4,7 @@
 // count spend in the health ring, since each budget independently sums the
 // same transactions (spec-compliance regression caught in review).
 import { useState } from 'react';
-import { fmtCurrency } from '../../../shared/format';
+import { fmtBaseCurrency, getBaseCurrency } from '../../../shared/format';
 import type { Budget } from '../../../shared/types';
 import { Button, EmptyState, Field, InlineError, Input, Modal, Select } from '../ui';
 import { availableBudgetCategories, categoryHasBudget } from './budgetMath';
@@ -40,7 +40,7 @@ export function BudgetFormModal({
       return;
     }
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      setError(`Enter a monthly limit greater than ${fmtCurrency(0)}.`);
+      setError(`Enter a monthly limit greater than ${fmtBaseCurrency(0)}.`);
       return;
     }
     setSaving(true);
@@ -97,7 +97,10 @@ export function BudgetFormModal({
             ))}
           </Select>
         </Field>
-        <Field label="Monthly limit" hint="Spending is tracked against the current calendar month.">
+        <Field
+          label={`Monthly limit (${getBaseCurrency()})`}
+          hint="Entered in the base currency. Spending is tracked against the current calendar month."
+        >
           <Input
             type="number"
             inputMode="decimal"

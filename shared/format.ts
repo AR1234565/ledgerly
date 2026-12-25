@@ -13,30 +13,107 @@ export function todayISO(): string {
 
 import { CURRENCY_CODES } from './currencies';
 
-// Display currency is a module-level setting so fmtCurrency/fmtSigned keep
-// their frozen signatures; the store sets it from settings.currency on every
-// state load. Locale stays en-US so tests are environment-independent —
-// only the currency symbol/decimals change.
-let activeCurrency = 'USD';
-let currencyFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+// All amounts are stored in the base currency (settings.currency, PKR for this
+// household). The header's PKR / USD switch is a DISPLAY-ONLY conversion: when
+// USD view is on and the base is PKR, fmtCurrency and fmtSigned convert the
+// number at the cached USD/PKR rate and format with a dollar sign. Switching
+// back shows the original PKR values; stored records never change.
+//
+// Module-level state keeps every existing fmtCurrency/fmtSigned call site
+// working unchanged. Locale stays en-US so tests are environment-independent.
+export const DEFAULT_USD_PKR_RATE = 276.54;
 
-export function setActiveCurrency(code: string): void {
-  if (code === activeCurrency || !CURRENCY_CODES.has(code)) return;
-  activeCurrency = code;
-  currencyFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: code });
+let baseCurrency = 'USD';
+let displayCurrency = 'USD';
+let usdViewEnabled = false;
+let usdPkrRate: number | null = null;
+
+function makeFormatter(code: string): Intl.NumberFormat {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: code,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
+let currencyFormatter = makeFormatter(displayCurrency);
+
+function rebuildFormatter(): void {
+  displayCurrency =
+    usdViewEnabled && baseCurrency === 'PKR' && usdPkrRate !== null && usdPkrRate > 0
+      ? 'USD'
+      : baseCurrency;
+  currencyFormatter = makeFormatter(displayCurrency);
+}
+
+/** Sets the base (stored-data) currency. Never mutates stored amounts. */
+export function setActiveCurrency(code: string): void {
+  if (!CURRENCY_CODES.has(code) || code === baseCurrency) return;
+  baseCurrency = code;
+  rebuildFormatter();
+}
+
+/** Enables/disables the display-only USD view (effective only when base is PKR). */
+export function setUsdView(enabled: boolean, rate: number | null = usdPkrRate): void {
+  usdViewEnabled = enabled;
+  if (rate !== null && Number.isFinite(rate) && rate > 0) usdPkrRate = rate;
+  rebuildFormatter();
+}
+
+/** Updates the cached USD/PKR rate (PKR per 1 USD). */
+export function setUsdRate(rate: number): void {
+  if (!Number.isFinite(rate) || rate <= 0) return;
+  usdPkrRate = rate;
+  rebuildFormatter();
+}
+
+export function getBaseCurrency(): string {
+  return baseCurrency;
+}
+
+/** True when the base is PKR and the user has switched the app into USD view. */
+export function isUsdViewActive(): boolean {
+  return usdViewEnabled && baseCurrency === 'PKR';
+}
+
+export function getUsdPkrRate(): number | null {
+  return usdPkrRate;
+}
+
+/** The currency amounts are currently DISPLAYED in (base, or USD in USD view). */
 export function getActiveCurrency(): string {
-  return activeCurrency;
+  return displayCurrency;
+}
+
+/** Converts a base-currency amount into the currently displayed currency. */
+export function convertFromBase(amount: number): number {
+  if (isUsdViewActive() && usdPkrRate !== null && usdPkrRate > 0) return amount / usdPkrRate;
+  return amount;
 }
 
 export function fmtCurrency(n: number): string {
-  return currencyFormatter.format(n);
+  return currencyFormatter.format(convertFromBase(n));
+}
+
+/** Formats in the base (stored-data) currency, ignoring the USD display switch. */
+export function fmtBaseCurrency(n: number): string {
+  return makeFormatter(baseCurrency).format(n);
 }
 
 /** "+$12.34" for income, "-$12.34" for expense (symbol follows the active currency). */
 export function fmtSigned(amount: number, type: 'expense' | 'income'): string {
-  return `${type === 'income' ? '+' : '-'}${currencyFormatter.format(Math.abs(amount))}`;
+  return `${type === 'income' ? '+' : '-'}${currencyFormatter.format(Math.abs(convertFromBase(amount)))}`;
+}
+
+/** Compact chart-axis currency in the currently displayed currency, e.g. "$2K". */
+export function fmtCompactCurrency(n: number): string {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: displayCurrency,
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(convertFromBase(n));
 }
 
 export function fmtDate(iso: string): string {
