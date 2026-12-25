@@ -17,6 +17,7 @@ import {
   type RecurringItem,
   type Rule,
   type Settings,
+  type SubscriptionRegistryEntry,
   type Tag,
 } from '../shared/types';
 import { normalizeAllowedSenders } from './email/ingest';
@@ -250,7 +251,31 @@ function normalizeRecurring(raw: unknown, label: string): RecurringItem[] {
       nextDate: isoDate(r.nextDate, `${label}[${i}].nextDate`),
       account: optionalText(r.account),
       active: r.active !== false,
+      note: optionalText(r.note),
     };
+  });
+}
+
+/**
+ * Known-subscription registry (subscription auto-add tier 1): full
+ * replacement list of { name, cadence }. Names are merchant-ish strings the
+ * registry matcher normalizes at match time; a blank name or a cadence
+ * outside the five supported values is a 400, naming the row.
+ */
+function normalizeSubscriptionRegistry(raw: unknown): SubscriptionRegistryEntry[] {
+  return items(raw, 'subscriptionRegistry').map((e, i) => {
+    const name = requiredText(e.name, `subscriptionRegistry[${i}].name`);
+    if (name.length > 80) {
+      throw new ApiFail(400, `subscriptionRegistry[${i}].name must be 80 characters or fewer.`);
+    }
+    const cadence = typeof e.cadence === 'string' ? e.cadence : '';
+    if (!CADENCES.has(cadence)) {
+      throw new ApiFail(
+        400,
+        `subscriptionRegistry[${i}].cadence must be weekly, biweekly, monthly, quarterly or annual.`,
+      );
+    }
+    return { name, cadence: cadence as Cadence };
   });
 }
 
@@ -368,6 +393,21 @@ export async function applyPreferences(db: D1Database, body: unknown): Promise<P
     const list = uniqueStrings(body.dismissedPatterns);
     if (list === null) throw new ApiFail(400, 'dismissedPatterns must be a list of keys.');
     patch.dismissedPatterns = list;
+  }
+  if ('subscriptionAutoDetect' in body) {
+    if (typeof body.subscriptionAutoDetect !== 'boolean') {
+      throw new ApiFail(400, 'subscriptionAutoDetect must be true or false.');
+    }
+    patch.subscriptionAutoDetect = body.subscriptionAutoDetect;
+  }
+  if ('subscriptionAiDetect' in body) {
+    if (typeof body.subscriptionAiDetect !== 'boolean') {
+      throw new ApiFail(400, 'subscriptionAiDetect must be true or false.');
+    }
+    patch.subscriptionAiDetect = body.subscriptionAiDetect;
+  }
+  if ('subscriptionRegistry' in body) {
+    patch.subscriptionRegistry = normalizeSubscriptionRegistry(body.subscriptionRegistry);
   }
   if ('assetsTotal' in body) patch.assetsTotal = amount(body.assetsTotal, 'assetsTotal');
   if ('liabilitiesTotal' in body) {

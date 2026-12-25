@@ -70,6 +70,9 @@ export function RecurringItemModal({
         nextDate,
         account: account || undefined,
         active,
+        // Provenance survives an edit (the chip stays truthful); a manual add
+        // simply never had one.
+        note: initial?.note,
       });
       onClose();
     } catch (e) {

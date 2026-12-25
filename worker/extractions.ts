@@ -337,7 +337,7 @@ export async function confirmExtraction(
   const result = await insertTransactions(env.DB, [body], {
     forceSource: 'document',
     receipt: true,
-  });
+  }, { env });
 
   // A single user-edited form, unlike a CSV batch, has no partial success to
   // report — an invalid field is a 400 with the reason, so the review modal

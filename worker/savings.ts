@@ -478,6 +478,7 @@ export async function addSavingsDeposit(
 export async function spendFromSavings(
   db: D1Database,
   body: unknown,
+  env?: Env,
 ): Promise<SavingsSpendResult> {
   if (!isRecord(body)) throw new ApiFail(400, 'Send a JSON object.');
   const pot = await requirePot(db, body.potId);
@@ -529,19 +530,24 @@ export async function spendFromSavings(
 
   let result;
   try {
-    result = await insertTransactions(db, [
-      {
-        date: txInput.date,
-        merchant: txInput.merchant,
-        amount: txInput.amount,
-        type: txInput.type,
-        category: txInput.category,
-        account: txInput.account,
-        tags: txInput.tags,
-        receipt: txInput.receipt,
-        source: txInput.source,
-      },
-    ]);
+    result = await insertTransactions(
+      db,
+      [
+        {
+          date: txInput.date,
+          merchant: txInput.merchant,
+          amount: txInput.amount,
+          type: txInput.type,
+          category: txInput.category,
+          account: txInput.account,
+          tags: txInput.tags,
+          receipt: txInput.receipt,
+          source: txInput.source,
+        },
+      ],
+      {},
+      { env },
+    );
   } catch (err) {
     await db.prepare('DELETE FROM savings_movements WHERE id = ?').bind(movementId).run();
     throw err;
@@ -580,7 +586,11 @@ export async function spendFromSavings(
     transferGroupId: null,
     createdAt: now,
   };
-  return { movement, transaction: tx };
+  return {
+    movement,
+    transaction: tx,
+    ...(result.autoAdded && result.autoAdded.length > 0 ? { autoAdded: result.autoAdded } : {}),
+  };
 }
 
 export async function transferSavings(

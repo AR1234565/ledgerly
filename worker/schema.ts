@@ -137,6 +137,13 @@ export const SCHEMA_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_savings_movements_pot ON savings_movements(potId, date, createdAt)`,
   `CREATE INDEX IF NOT EXISTS idx_savings_movements_tx ON savings_movements(transactionId)`,
+  `CREATE TABLE IF NOT EXISTS merchant_classifications (
+    merchant TEXT PRIMARY KEY,
+    isSubscription INTEGER NOT NULL,
+    cadence TEXT,
+    source TEXT NOT NULL,
+    createdAt TEXT NOT NULL
+  )`,
 ];
 
 /**

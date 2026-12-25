@@ -100,6 +100,7 @@ export async function confirmInboxEmail(
   db: D1Database,
   id: string,
   body: unknown,
+  env?: Env,
 ): Promise<BatchInsertResult> {
   const row = await readInboxRow(db, id);
   if (row.status !== 'proposed' && row.status !== 'unparsed') {
@@ -122,7 +123,7 @@ export async function confirmInboxEmail(
   const checked = validateTxInput(payload, defaults);
   if (!checked.ok) throw new ApiFail(400, clip(`Check the transaction: ${checked.error}`));
 
-  const result = await insertTransactions(db, [payload], defaults);
+  const result = await insertTransactions(db, [payload], defaults, { env });
   if (result.inserted === 0 && result.duplicates === 0) {
     // validateTxInput passed, so only an insert-time failure lands here.
     throw new ApiFail(400, clip(result.errors[0] ?? 'The transaction could not be saved.'));

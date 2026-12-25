@@ -174,7 +174,7 @@ export function RecurringEngineView({
           <EmptyState
             compact
             title="No suggestions right now"
-            body="Detection never confirms anything automatically — Keep a suggestion here once one appears, or add one manually below."
+            body="High-confidence patterns and registry matches are added automatically with an Undo toast. Anything less certain appears here as a suggestion to Keep or Ignore."
           />
         ) : (
           <div className="space-y-3">
@@ -221,7 +221,17 @@ export function RecurringEngineView({
             {confirmedItems.map((item) => (
               <li key={item.id} className="flex flex-wrap items-center gap-3 py-3">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">{item.name}</p>
+                  <p className="flex items-center gap-2">
+                    <span className="truncate text-sm font-semibold">{item.name}</span>
+                    {item.note === 'Auto-detected' && (
+                      <span
+                        className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent"
+                        title="Added automatically from your payments — Undo was available on the toast, and you can delete it here anytime."
+                      >
+                        Auto-detected
+                      </span>
+                    )}
+                  </p>
                   <p className="mt-0.5 text-xs text-muted">
                     {item.category} · {CADENCE_LABELS[item.cadence]} ·{' '}
                     {item.nextDate < today ? (

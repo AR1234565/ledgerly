@@ -243,7 +243,7 @@ export async function runDriveSync(env: Env, body: unknown): Promise<DriveSyncRe
       forceSource: 'google-drive',
       account: DRIVE_ACCOUNT,
       extraTags: [DRIVE_TAG],
-    });
+    }, { env });
     imported += result.inserted;
     duplicates += result.duplicates;
     for (const err of result.errors) errors.push(clip(err));

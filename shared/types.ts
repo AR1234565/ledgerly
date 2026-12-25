@@ -87,10 +87,86 @@ export interface RecurringItem {
   nextDate: string; // YYYY-MM-DD
   account?: string;
   active: boolean;
+  /** Optional provenance note (e.g. "Auto-detected"). Display-only. */
+  note?: string;
 }
 
 // Subscriptions share the RecurringItem shape; `name` is the service name.
 export type Subscription = RecurringItem;
+
+/** One editable known-subscription entry: merchant name + default cadence. */
+export interface SubscriptionRegistryEntry {
+  name: string;
+  cadence: Cadence;
+}
+
+/**
+ * Seed registry for the editable known-subscription list. Shipped as the
+ * default value of `settings.subscriptionRegistry`, so removing an entry is
+ * a real removal (stored settings replace defaults) and adding one persists.
+ * New seeds added here later only reach fresh installs — by design, never
+ * forcing entries back onto a user who curated their own list.
+ */
+export const DEFAULT_SUBSCRIPTION_REGISTRY: SubscriptionRegistryEntry[] = [
+  { name: 'netflix', cadence: 'monthly' },
+  { name: 'spotify', cadence: 'monthly' },
+  { name: 'youtube premium', cadence: 'monthly' },
+  { name: 'youtube', cadence: 'monthly' },
+  { name: 'disney', cadence: 'monthly' },
+  { name: 'hulu', cadence: 'monthly' },
+  { name: 'apple tv', cadence: 'monthly' },
+  { name: 'apple music', cadence: 'monthly' },
+  { name: 'icloud', cadence: 'monthly' },
+  { name: 'apple one', cadence: 'monthly' },
+  { name: 'google one', cadence: 'monthly' },
+  { name: 'google storage', cadence: 'monthly' },
+  { name: 'prime video', cadence: 'monthly' },
+  { name: 'amazon prime', cadence: 'monthly' },
+  { name: 'hbo max', cadence: 'monthly' },
+  { name: 'max', cadence: 'monthly' },
+  { name: 'peacock', cadence: 'monthly' },
+  { name: 'paramount', cadence: 'monthly' },
+  { name: 'crunchyroll', cadence: 'monthly' },
+  { name: 'openai', cadence: 'monthly' },
+  { name: 'chatgpt', cadence: 'monthly' },
+  { name: 'claude', cadence: 'monthly' },
+  { name: 'anthropic', cadence: 'monthly' },
+  { name: 'gemini', cadence: 'monthly' },
+  { name: 'notion', cadence: 'monthly' },
+  { name: 'canva', cadence: 'monthly' },
+  { name: 'figma', cadence: 'monthly' },
+  { name: 'slack', cadence: 'monthly' },
+  { name: 'zoom', cadence: 'monthly' },
+  { name: 'github', cadence: 'monthly' },
+  { name: 'gitlab', cadence: 'monthly' },
+  { name: 'dropbox', cadence: 'monthly' },
+  { name: 'adobe', cadence: 'monthly' },
+  { name: 'microsoft 365', cadence: 'monthly' },
+  { name: 'office 365', cadence: 'monthly' },
+  { name: 'linkedin premium', cadence: 'monthly' },
+  { name: 'patreon', cadence: 'monthly' },
+  { name: 'audible', cadence: 'monthly' },
+  { name: 'kindle unlimited', cadence: 'monthly' },
+  { name: 'duolingo', cadence: 'monthly' },
+  { name: 'coursera', cadence: 'monthly' },
+  { name: 'udemy personal plan', cadence: 'monthly' },
+  { name: 'medium', cadence: 'monthly' },
+  { name: 'wikipedia', cadence: 'monthly' },
+  { name: 'namecheap', cadence: 'annual' },
+  { name: 'godaddy', cadence: 'annual' },
+  { name: 'cloudflare', cadence: 'monthly' },
+  { name: 'vercel', cadence: 'monthly' },
+  { name: 'digitalocean', cadence: 'monthly' },
+  { name: 'nytimes', cadence: 'monthly' },
+  { name: 'wsj', cadence: 'monthly' },
+  { name: 'economist', cadence: 'monthly' },
+  { name: 'spotify family', cadence: 'monthly' },
+  { name: 'steam', cadence: 'monthly' },
+  { name: 'xbox game pass', cadence: 'monthly' },
+  { name: 'playstation plus', cadence: 'monthly' },
+  { name: 'nintendo switch online', cadence: 'monthly' },
+  { name: 'ea play', cadence: 'monthly' },
+];
 
 export interface Budget {
   id: string;
@@ -212,6 +288,8 @@ export interface SavingsAdjustInput {
 export interface SavingsSpendResult {
   movement: SavingsMovement;
   transaction: Transaction;
+  /** Subscriptions auto-added by this expense (absent/empty when none). */
+  autoAdded?: Subscription[];
 }
 
 export interface SavingsPotCreateResult {
@@ -304,6 +382,18 @@ export interface Settings {
    * Layout knowledge only — the distiller never emits statement content.
    */
   localStatementPacks: StatementPack[];
+  /** Master switch for auto-adding subscriptions from new payments (on by
+   * default). High-confidence patterns and known-registry matches are added
+   * automatically; everything else stays a Keep/Ignore suggestion card. */
+  subscriptionAutoDetect: boolean;
+  /** Let the configured AI provider classify unknown merchants for
+   * subscription auto-add. Off by default; needs an AI provider to do anything.
+   * Each merchant is classified once and the verdict is cached in D1. */
+  subscriptionAiDetect: boolean;
+  /** Editable known-subscription registry (seeded from
+   * DEFAULT_SUBSCRIPTION_REGISTRY). A first payment matching an entry is
+   * added to Subscriptions immediately with the entry's default cadence. */
+  subscriptionRegistry: SubscriptionRegistryEntry[];
 }
 
 export type AiProvider = 'off' | 'workers-ai' | 'anthropic' | 'sarvam' | 'custom';
@@ -369,6 +459,9 @@ export function defaultSettings(): Settings {
     emailFeedEnabled: false,
     emailAllowedSenders: [],
     localStatementPacks: [],
+    subscriptionAutoDetect: true,
+    subscriptionAiDetect: false,
+    subscriptionRegistry: DEFAULT_SUBSCRIPTION_REGISTRY.map((e) => ({ ...e })),
   };
 }
 
@@ -724,6 +817,9 @@ export interface BatchInsertResult {
   duplicates: number;
   insertedRows: Transaction[];
   errors: string[];
+  /** Subscriptions auto-added by this insert (absent/empty when none). The
+   * client turns each into an Undo toast; the items are already persisted. */
+  autoAdded?: Subscription[];
 }
 
 /**
@@ -778,6 +874,12 @@ export interface PreferencesUpdate {
   emailFeedEnabled?: boolean;
   /** Full replacement list; exact addresses or "@domain" entries. */
   emailAllowedSenders?: string[];
+  /** Master switch for subscription auto-add. */
+  subscriptionAutoDetect?: boolean;
+  /** AI-classifier switch for subscription auto-add. */
+  subscriptionAiDetect?: boolean;
+  /** Full replacement list of known-subscription registry entries. */
+  subscriptionRegistry?: SubscriptionRegistryEntry[];
   /** Full replacement list of user-local statement packs (sprint 19).
    * Rejected wholesale (400) unless EVERY entry validates — see the
    * Settings field's doc for the rules. */

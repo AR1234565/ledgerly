@@ -7,6 +7,7 @@ import {
   setUsdRate as applyUsdRate,
   setUsdView as applyUsdDisplay,
 } from '../shared/format';
+import { normalizeMerchant, patternKey } from '../shared/detection';
 import { sortSavingsMovements } from '../shared/savings';
 import {
   defaultSettings,
@@ -34,6 +35,7 @@ import {
   type SavingsTransferInput,
   type Settings,
   type StatementConfirmInput,
+  type Subscription,
   type StatementExtraction,
   type StatementPreflight,
   type StatementJobStatus,
@@ -49,6 +51,8 @@ export interface Toast {
   id: number;
   kind: 'success' | 'error';
   message: string;
+  /** Optional inline action (e.g. "Undo" on an auto-added subscription). */
+  action?: { label: string; run: () => void };
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +185,7 @@ interface AppStore {
   usdRateRefreshing: boolean;
 
   load(): Promise<void>;
-  toast(kind: Toast['kind'], message: string): void;
+  toast(kind: Toast['kind'], message: string, action?: Toast['action']): void;
   dismissToast(id: number): void;
   openModal(m: Exclude<ModalKind, null>): void;
   closeModal(): void;
@@ -208,6 +212,9 @@ interface AppStore {
   savingsTransfer(input: SavingsTransferInput): Promise<SavingsMovement[]>;
   savingsAdjust(input: SavingsAdjustInput): Promise<SavingsMovement>;
   deleteSavingsMovement(id: string): Promise<SavingsMovementDeleteResult>;
+  /** Toast about subscriptions the server auto-added from a just-saved
+   * payment, with an Undo that removes them and dismisses their patterns. */
+  notifyAutoAdded(items?: Subscription[]): void;
   uploadDocuments(files: File[]): Promise<UploadResult>;
   wipeAll(): Promise<void>;
   /** Run AI extraction on a document; throws ApiError for inline handling. */
@@ -338,10 +345,11 @@ export const useStore = create<AppStore>((set, get) => ({
     }
   },
 
-  toast(kind, message) {
+  toast(kind, message, action) {
     const id = toastSeq++;
-    set((st) => ({ toasts: [...st.toasts, { id, kind, message }] }));
-    setTimeout(() => get().dismissToast(id), 5000);
+    set((st) => ({ toasts: [...st.toasts, { id, kind, message, action }] }));
+    // An actionable toast needs time to be acted on; a plain notice stays short.
+    setTimeout(() => get().dismissToast(id), action ? 9000 : 5000);
   },
 
   dismissToast(id) {
@@ -448,6 +456,7 @@ export const useStore = create<AppStore>((set, get) => ({
       // New tags may have been registered server-side (e.g. from an entry form)
       void get().refreshQuiet();
     }
+    get().notifyAutoAdded(res.autoAdded);
     return res;
   },
 
@@ -517,6 +526,7 @@ export const useStore = create<AppStore>((set, get) => ({
       savingsMovements: sortSavingsMovements([...st.savingsMovements, res.movement]),
     }));
     void get().refreshQuiet();
+    get().notifyAutoAdded(res.autoAdded);
     return res;
   },
 
@@ -552,6 +562,40 @@ export const useStore = create<AppStore>((set, get) => ({
     }));
     void get().refreshQuiet();
     return res;
+  },
+
+  notifyAutoAdded(items) {
+    if (!items || items.length === 0) return;
+    const names = items.map((i) => `“${i.name}”`);
+    const message =
+      items.length === 1
+        ? `Added ${names[0]} to Subscriptions automatically.`
+        : `Added ${items.length} subscriptions automatically: ${names.join(', ')}.`;
+    const added = items;
+    get().toast('success', message, {
+      label: 'Undo',
+      run: () => {
+        void (async () => {
+          // Read fresh at dispatch time (same race discipline as the
+          // Recurring/Subscriptions pages): the server merge and any other
+          // phone's write both happened before this click.
+          const fresh = useStore.getState().settings;
+          const ids = new Set(added.map((i) => i.id));
+          const keys = added.map((i) => patternKey(normalizeMerchant(i.name), i.cadence));
+          try {
+            await useStore.getState().updatePreferences({
+              subscriptions: fresh.subscriptions.filter((s) => !ids.has(s.id)),
+              dismissedPatterns: [...fresh.dismissedPatterns, ...keys],
+            });
+            useStore.getState().toast('success', 'Removed. That subscription won’t be auto-added again.');
+          } catch (e) {
+            useStore
+              .getState()
+              .toast('error', e instanceof Error ? e.message : 'Could not undo. Remove it on the Subscriptions page.');
+          }
+        })();
+      },
+    });
   },
 
   async uploadDocuments(files) {

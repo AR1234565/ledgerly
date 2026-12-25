@@ -13,6 +13,7 @@ import { CurrencySelect } from '../components/CurrencySelect';
 import { ExchangeRateSection } from '../components/settings/ExchangeRateSection';
 import { ConfirmDialog } from '../components/manage/ConfirmDialog';
 import { ManagedListSection } from '../components/manage/ManagedListSection';
+import { SubscriptionAutoSection } from '../components/manage/SubscriptionAutoSection';
 import { StatusBadge } from '../components/manage/StatusBadge';
 import { Toggle } from '../components/manage/Toggle';
 import { useDriveSync } from '../components/manage/useDriveSync';
@@ -207,6 +208,8 @@ export default function Settings() {
           toast('success', 'Net worth totals saved.');
         }}
       />
+
+      <SubscriptionAutoSection settings={settings} />
 
       <Card title="Managed categories, tags & accounts">
         {/*

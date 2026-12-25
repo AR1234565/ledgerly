@@ -136,7 +136,7 @@ export async function uploadDocuments(env: Env, form: FormData): Promise<UploadR
           const result = await insertTransactions(env.DB, parsed.transactions, {
             forceSource: 'document',
             receipt: false,
-          });
+          }, { env });
           inserted += result.inserted;
           duplicates += result.duplicates;
           for (const err of result.errors) errors.push(clip(`${filename}: ${err}`));

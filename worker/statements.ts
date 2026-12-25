@@ -1485,7 +1485,7 @@ export async function confirmStatementRows(
     if (!checked.ok) throw new ApiFail(400, clip(`Row ${index + 1}: ${checked.error}`));
   });
 
-  const result = await insertTransactions(env.DB, rows, defaults);
+  const result = await insertTransactions(env.DB, rows, defaults, { env });
 
   const now = new Date().toISOString();
   await markRows(env.DB, documentId, [...rowIds], 'confirmed');

@@ -171,6 +171,7 @@ app.delete('/api/state', async (c) => {
     db.prepare('DELETE FROM rule_suggestion_dismissals'),
     db.prepare('DELETE FROM merchant_profiles'),
     db.prepare('DELETE FROM merchant_question_dismissals'),
+    db.prepare('DELETE FROM merchant_classifications'),
     db.prepare('DELETE FROM inbox_emails'),
     db.prepare('DELETE FROM rules'),
     db.prepare('DELETE FROM tags'),
@@ -235,7 +236,9 @@ app.post('/api/transactions', async (c) => {
   if (list.length > MAX_BATCH) {
     throw new ApiFail(400, `Send at most ${MAX_BATCH} transactions per request.`);
   }
-  const result: BatchInsertResult = await insertTransactions(c.env.DB, list);
+  const result: BatchInsertResult = await insertTransactions(c.env.DB, list, undefined, {
+    env: c.env,
+  });
   return c.json(result);
 });
 
@@ -320,7 +323,7 @@ app.post('/api/savings/deposit', async (c) =>
 );
 
 app.post('/api/savings/spend', async (c) =>
-  c.json(await spendFromSavings(c.env.DB, await readJson(c))),
+  c.json(await spendFromSavings(c.env.DB, await readJson(c), c.env)),
 );
 
 app.post('/api/savings/transfer', async (c) =>
@@ -561,7 +564,7 @@ app.post('/api/inbound-email', async (c) => {
 });
 
 app.post('/api/inbox/:id/confirm', async (c) =>
-  c.json(await confirmInboxEmail(c.env.DB, c.req.param('id'), await readJson(c))),
+  c.json(await confirmInboxEmail(c.env.DB, c.req.param('id'), await readJson(c), c.env)),
 );
 
 app.post('/api/inbox/:id/dismiss', async (c) => {

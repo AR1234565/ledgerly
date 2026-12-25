@@ -11,6 +11,7 @@ import {
 } from '../shared/types';
 import { readEnabledRules, rowToTransaction, TX_COLUMNS, type TxRow } from './queries';
 import { applyRules } from './rules';
+import { maybeAutoAddSubscriptions } from './subscriptionAuto';
 import { isIsoDate, isRecord, normalizeNames } from './util';
 
 export const DEFAULT_ACCOUNT = 'Imported account';
@@ -178,6 +179,7 @@ export async function insertTransactions(
   db: D1Database,
   inputs: unknown[],
   defaults: TxDefaults = {},
+  deps?: { env?: Env },
 ): Promise<BatchInsertResult> {
   const errors: string[] = [];
   const valid: ValidTx[] = [];
@@ -245,7 +247,16 @@ export async function insertTransactions(
   const tagNames = normalizeNames(insertedRows.flatMap((t) => t.tags)) ?? [];
   await registerTags(db, tagNames);
 
-  return { inserted: insertedRows.length, duplicates, insertedRows, errors };
+  const result: BatchInsertResult = { inserted: insertedRows.length, duplicates, insertedRows, errors };
+
+  // Subscription auto-add runs AFTER the insert is fully committed, so a
+  // detection failure can never lose a payment. Best-effort: the helper
+  // swallows its own errors and returns [] on any problem.
+  if (deps?.env && insertedRows.length > 0) {
+    const autoAdded = await maybeAutoAddSubscriptions(deps.env, db, insertedRows);
+    if (autoAdded.length > 0) return { ...result, autoAdded };
+  }
+  return result;
 }
 
 /** Read one transaction back after a write. */
