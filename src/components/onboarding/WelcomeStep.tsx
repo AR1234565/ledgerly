@@ -34,10 +34,10 @@ export function WelcomeStep({
       <p className="mt-2 text-sm text-muted">
         {wiped
           ? "Your data was erased. Let's set Ledgerly up again. "
-          : 'Ledgerly is your private personal-finance dashboard. '}
-        Your data stays in your own database — nothing is shared and there&apos;s nothing else to
-        sign into. A quick setup gets your currency and accounts ready; you can change any of it
-        later in Settings.
+          : 'Ledgerly is your shared household-finance dashboard. '}
+        Your data stays in your own database — private to your household, with no third-party
+        account needed. A quick setup gets your currency and accounts ready; you can change any of
+        it later in Settings.
       </p>
       <div className="mt-6 flex justify-end border-t border-border pt-5">
         <Button onClick={onContinue} disabled={disabled}>
